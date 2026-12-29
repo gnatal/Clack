@@ -16,4 +16,5 @@ apt-get install -y --no-install-recommends \
     libsecret-1-dev libpipewire-0.3-dev \
     fonts-noto-core fonts-noto-color-emoji fontconfig \
     dbus-daemon dbus-x11 gnome-keyring \
-    pipewire pipewire-bin wireplumber
+    pipewire pipewire-bin wireplumber \
+    sway wtype

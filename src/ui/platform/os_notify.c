@@ -498,6 +498,7 @@ ErrCode os_notify_create(SDL_Window *window, OsNotifyWakeFn wake_fn, void *wake_
     n->wake_fn = wake_fn;
     n->wake_userdata = wake_userdata;
     os_notify_create_tray(n);
+    plat_idle_start();
     *out = n;
     return ERR_OK;
 }
@@ -507,6 +508,7 @@ void os_notify_destroy(OsNotify **notify) {
         return;
     }
     OsNotify *n = *notify;
+    plat_idle_stop();
 #if defined(__APPLE__)
     if (n->badge > 0) {
         os_notify_dock_badge(NULL);

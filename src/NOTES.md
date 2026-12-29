@@ -79,11 +79,13 @@ Extracted code comments for `src/`, anchored by file and nearby symbol.
 - `m->bench_start_ns = SDL_GetTicksNS();` — Skip the first (warm-up) frame.
 - `static int main_prod_wait_ms(const MainCtx *m) {` — Part 14A: milliseconds until the soonest typing expiry or read-cursor flush in any workspace; -1 (block forever) when there is none, so an idle window still costs 0% CPU.
 - `if (m->app->needs_redraw) {` — Part 22: paint the first frame before pumping any OS events. The first pump runs AppKit's window activation (~20 ms on macOS); the window is already on screen, so it can show content first.
+- `static void main_update_screensaver(const MainCtx *m) {` — Both SDL calls return at once when nothing changed.
 - `int wait_ms = main_min_wait_ms(IDLE_WAIT_MS, main_timed_wait_ms(m));` — Pure event-driven sleep (Part 7): block indefinitely (-1) when idle (or until the exact benchmark/timer deadline) so the process sits at 0.0% CPU, waking immediately via SDL_PushEvent when the network/storage/media threads enqueue frames or input occurs.
 - `uint32_t emote_wait = m->app->prefs.reduced_motion ? UINT32_MAX : app_emoji_next_frame_ms(m->...` — Animated emotes on screen: sleep exactly until the next frame of the soonest one changes (still emotes and reduced motion cost nothing).
 - `atomic_store(&g_wake_pending, false);` — Clear wake coalescing BEFORE draining queues (seq_cst): any frame pushed by the network thread after we inspect the queue is guaranteed to see g_wake_pending == false and push a fresh SDL_PushEvent.
 - `workspaces_update(&m->workspaces, &m->frame);` — Rail clicks, "+", new sign-ins.
 - `m->app->needs_redraw = true;` — Animation, emoji backlog or screenshot.
+- `SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "1");` — SDL keeps the screen on by default, which on Wayland also stops the compositor from ever reporting idle. It must be set before SDL_Init: SDL 3.2 cannot take back its Wayland inhibitor (`SDL_DBus_ScreensaverInhibit(false)` reports success when it holds no D-Bus cookie, so `Wayland_SuspendScreenSaver` returns early).
 - `bool is_explicit_account = config->user_name[0] != '\0' || config->has_explicit_server || con...` — Named on the command line: that one account, as before workspaces.
 - `workspaces_update(&m->workspaces, &m->frame);` — The rail, before the first frame.
 - `workspaces_open_link(&m->workspaces, str_from_cstr(config->open_link), &m->frame);` — Part 14A: a clack:// permalink from the command line / URL handler.
@@ -129,6 +131,7 @@ Extracted code comments for `src/`, anchored by file and nearby symbol.
 - `struct OsNotify *os;` — Part 15: banners, Dock badge, tray. One per window, lent to every workspace (app->notify.os); NULL when headless or unavailable.
 - `ErrCode workspaces_open(Workspaces *ws, const AppConfig *config, bool is_explicit_account, SD...` — Opens the saved workspaces, or the one account in `config` when the command line names one (--name, --server, --db) or nothing is saved yet.
 - `void workspaces_drain(Workspaces *ws);` — Drains every workspace's queues. Background traffic that changes the Activity Bar (unread, status) asks the active one to redraw.
+- `bool workspaces_needs_display_on(const Workspaces *ws);` — A call, a huddle or a playing video in any workspace: the screen must not turn off.
 - `void workspaces_handle_event(Workspaces *ws, const SDL_Event *event, Arena *frame);` — Routes an SDL event: Cmd/Ctrl+1..9 switches; file dialog results go to the workspace that asked; everything else to the active one.
 - `void workspaces_update(Workspaces *ws, Arena *frame);` — After input and events: applies rail clicks, "+", closes, records newly signed-in workspaces, and fills the active workspace's rail model.
 - `int64_t workspaces_next_deadline_ms(const Workspaces *ws);` — Part 14A: monotonic deadline (SDL_GetTicks ms) of the soonest typing expiry or coalesced read cursor in any workspace; -1 when idle.

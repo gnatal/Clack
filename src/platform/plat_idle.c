@@ -13,6 +13,17 @@
 #if defined(CLACK_HAVE_GIO)
 #include <gio/gio.h>
 #endif
+#include "platform/plat_idle_wayland.h"
+#endif
+
+#if defined(__APPLE__) || defined(_WIN32)
+
+void plat_idle_start(void) {
+}
+
+void plat_idle_stop(void) {
+}
+
 #endif
 
 #if defined(__APPLE__)
@@ -38,7 +49,8 @@ int64_t plat_idle_ms(void) {
 
 #else
 
-#define PLAT_IDLE_DBUS_TIMEOUT_MS 250
+#define PLAT_IDLE_DBUS_TIMEOUT_MS      250
+#define PLAT_IDLE_WAYLAND_THRESHOLD_MS 10000u
 
 #if defined(CLACK_HAVE_GIO)
 static int64_t plat_idle_dbus(GDBusConnection *bus, const char *name, const char *path, const char *iface,
@@ -130,47 +142,27 @@ static int64_t plat_idle_from_x11(void) {
     return ms;
 }
 
-typedef void *(*PlatWlDisplayConnectFn)(const char *);
-typedef void (*PlatWlDisplayDisconnectFn)(void *);
-typedef int (*PlatWlDisplayRoundtripFn)(void *);
+static PlatIdleWayland *g_wayland_idle = NULL;
 
-static int64_t plat_idle_from_wayland(void) {
-    if (getenv("WAYLAND_DISPLAY") == NULL) {
-        return -1;
+void plat_idle_start(void) {
+    if (g_wayland_idle == NULL) {
+        (void)plat_idle_wayland_start(PLAT_IDLE_WAYLAND_THRESHOLD_MS, &g_wayland_idle);
     }
-    void *wl = dlopen("libwayland-client.so.0", RTLD_LAZY | RTLD_LOCAL);
-    if (wl == NULL) {
-        return -1;
-    }
-    PlatWlDisplayConnectFn wl_connect = (PlatWlDisplayConnectFn)(uintptr_t)plat_dlsym(wl, "wl_display_connect");
-    PlatWlDisplayDisconnectFn wl_disconnect =
-        (PlatWlDisplayDisconnectFn)(uintptr_t)plat_dlsym(wl, "wl_display_disconnect");
-    PlatWlDisplayRoundtripFn wl_roundtrip =
-        (PlatWlDisplayRoundtripFn)(uintptr_t)plat_dlsym(wl, "wl_display_roundtrip");
-    int64_t ms = -1;
-    if (wl_connect != NULL && wl_disconnect != NULL && wl_roundtrip != NULL) {
-        void *dpy = wl_connect(NULL);
-        if (dpy != NULL) {
-            if (wl_roundtrip(dpy) >= 0) {
-                ms = 0;
-            }
-            wl_disconnect(dpy);
-        }
-    }
-    dlclose(wl);
-    return ms;
+}
+
+void plat_idle_stop(void) {
+    plat_idle_wayland_stop(&g_wayland_idle);
 }
 
 int64_t plat_idle_ms(void) {
-    int64_t ms = -1;
+    int64_t ms = plat_idle_wayland_ms(g_wayland_idle);
 #if defined(CLACK_HAVE_GIO)
-    ms = plat_idle_from_dbus();
-#endif
     if (ms < 0) {
-        ms = plat_idle_from_x11();
+        ms = plat_idle_from_dbus();
     }
-    if (ms < 0) {
-        ms = plat_idle_from_wayland();
+#endif
+    if (ms < 0 && getenv("WAYLAND_DISPLAY") == NULL) {
+        ms = plat_idle_from_x11();
     }
     return ms;
 }

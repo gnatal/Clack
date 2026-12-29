@@ -72,6 +72,8 @@ jobs:
           '
       - name: Screen sharing (real PipeWire daemon, fake desktop portal)
         run: sh tools/ci/screen_share.sh build/linux-debug
+      - name: Wayland idle time (real headless Sway)
+        run: sh tools/ci/idle_wayland.sh build/linux-debug
       - name: Keychain fallback without a Secret Service
         # No session bus: the backend must warn and keep secrets in memory.
         run: env -u DBUS_SESSION_BUS_ADDRESS ./build/linux-debug/test_keychain

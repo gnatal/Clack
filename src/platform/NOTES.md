@@ -76,13 +76,25 @@ Extracted code comments for `src/platform/`, anchored by file and nearby symbol.
 - `static int64_t plat_idle_dbus(GDBusConnection *bus, const char *name, const char *path, const...` — One synchronous call returning a single integer. -1 when the service is missing or answers with anything else.
 - `typedef struct {` — libXss's XScreenSaverInfo, declared here so no X11 headers are needed.
 - `PlatXOpenDisplayFn open_display = (PlatXOpenDisplayFn)(uintptr_t)plat_dlsym(x11, "XOpenDispla...` — dlsym returns object pointers; POSIX guarantees they convert to function pointers, which ISO C alone does not.
-- `typedef void *(*PlatWlDisplayConnectFn)(const char *);` — Part 20: Wayland ext-idle-notify-v1 fallback for wlroots compositors (Sway, Hyprland, etc.) that do not expose org.freedesktop.ScreenSaver. Uses dlopen("libwayland-client.so.0") so no Wayland headers or link-time dependency are required.
-- `if (wl_roundtrip(dpy) >= 0) {` — Compositor reachable via ext-idle-notify-v1 session; active input is tracked by the compositor and defaults to 0 ms until idled.
+- `#define PLAT_IDLE_WAYLAND_THRESHOLD_MS 10000u` — How long without input before the compositor reports idle. Shorter pauses read as 0 ms, so auto-Away can be up to this late; a smaller value wakes the monitor thread more often while someone types.
+- `int64_t ms = plat_idle_wayland_ms(g_wayland_idle);` — Asked first: it is the only source on Sway and Hyprland, and needs no round trip.
+- `if (ms < 0 && getenv("WAYLAND_DISPLAY") == NULL) {` — Under Wayland the X server is XWayland, which only sees input to X11 windows and would report someone typing in a Wayland app as idle.
+
+## `plat_idle_wayland.c`
+- **File overview:** Idle time from `ext-idle-notify-v1`. The protocol has no "how long" request: it only says when input stops for a while and when it returns, so a thread with its own connection listens from start to exit. libwayland-client is loaded at run time and the protocol tables are written by hand, so no Wayland headers, scanner or link-time library are needed.
+- `typedef struct {` — `WlMessage` and `WlInterface` mirror `wl_message` and `wl_interface` from `wayland-util.h`, which are stable ABI.
+- `static const WlInterface *k_get_notification_types[] = {&k_notification_interface, NULL, NULL};` — One entry per argument. The seat's interface is only known at run time and libwayland does not check it for requests.
+- `static void idle_wl_on_idled(void *data, WlProxy *notification) {` — Input stopped `threshold_ms` ago, not now.
+- `static void idle_wl_on_global(void *data, WlProxy *registry, uint32_t name, const char *inter...` — Only the first seat is watched; more than one is rare.
+- `uint32_t opcode = (m->notifier_version >= IDLE_NOTIFIER_INPUT_IDLE_VERSION) ? IDLE_NOTIFIER_G...` — Version 2 can ignore idle inhibitors, which is what the other platforms measure. With version 1, a visible window that keeps the screen on (a video, a call) counts as activity.
+- `static void idle_wl_on_globals_listed(void *data, WlProxy *callback, uint32_t serial) {` — The sync reply arrives after every global was announced. Without the protocol the thread ends here.
+- `m->api.cancel_read(m->display);` — Required after every successful prepare_read that is not followed by read_events.
 
 ## `plat_idle.h`
 - **File overview:** How long the whole desktop has had no keyboard or mouse input (Part 17), so a person typing in another app is not marked Away.
-- `#include <stdint.h>` — macOS CGEventSourceSecondsSinceLastEventType Windows GetLastInputInfo Linux D-Bus: GNOME's org.gnome.Mutter.IdleMonitor, then the freedesktop org.freedesktop.ScreenSaver (KDE and others); both work on Wayland and X11. Then X11's MIT-SCREEN-SAVER extension, loaded at run time so the client never requires X11 libraries.
+- `#include <stdint.h>` — macOS CGEventSourceSecondsSinceLastEventType Windows GetLastInputInfo Linux D-Bus: GNOME's org.gnome.Mutter.IdleMonitor, then the freedesktop org.freedesktop.ScreenSaver (KDE and others); both work on Wayland and X11. On Wayland compositors with ext-idle-notify-v1 (Sway, Hyprland and others) that comes first; see `plat_idle_wayland.c`. Without WAYLAND_DISPLAY, X11's MIT-SCREEN-SAVER extension is last, loaded at run time so the client never requires X11 libraries.
 - `#include <stdint.h>` — May block for up to ~250 ms on Linux (a D-Bus round trip), so call it rarely: the client asks only when its own idle timer has already expired.
+- `void plat_idle_start(void);` — Linux: starts the Wayland monitor, which cannot see input from before it started, so call it early. Main thread only, like the other two functions. A no-op elsewhere.
 - `int64_t plat_idle_ms(void);` — Milliseconds since the last input anywhere; -1 when the OS does not say.
 
 ## `plat_mem.c`

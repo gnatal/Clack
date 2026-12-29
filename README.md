@@ -411,6 +411,7 @@ With the hub stopped (a live hub exports from the Admin Console instead):
 
 - **Linux without a Secret Service:** On a desktop with no GNOME Keyring/KWallet/KeePassXC (or over SSH), the session stays in memory and the password is asked on each launch. Nothing is written to disk in its place.
 - **Linux screen sharing:** tested with a real PipeWire daemon and a simulated desktop portal, not yet on a real GNOME, KDE or wlroots desktop ([`documentation/screen_sharing.md`](documentation/screen_sharing.md#linux-desktop-portal-and-pipewire)).
+- **Auto-Away on Wayland:** tested on a headless Sway, not yet on Hyprland. With older compositors (Sway 1.10), it stops after the first call or video until Clack restarts ([`documentation/building_cross_platform.md`](documentation/building_cross_platform.md#6-desktop-integration)).
 - **Windows:** banners use the notification-area API, not WinRT toasts, and the taskbar badge is a red dot without a number. `clack_server` reloads its configuration through the named event `Local\ClackServerReload` instead of `SIGHUP`. Build with MinGW-w64 (MSYS2); MSVC builds are untested.
 - **Notification clicks:** clicking a banner opens the message on Windows only ([`documentation/notifications.md`](documentation/notifications.md#10-known-limits)).
 - **Hub TOFU key:** The hub's Ed25519 identity key is trusted on first use; compare the fingerprint in the sign-in dialog with your hub operator on first connect.

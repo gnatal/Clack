@@ -33,6 +33,7 @@ AppState *workspaces_active(Workspaces *ws);
 
 void workspaces_drain(Workspaces *ws);
 bool workspaces_has_backlog(const Workspaces *ws);
+bool workspaces_needs_display_on(const Workspaces *ws);
 bool workspaces_should_quit(const Workspaces *ws);
 
 void workspaces_handle_event(Workspaces *ws, const SDL_Event *event, Arena *frame);

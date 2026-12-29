@@ -553,3 +553,8 @@ Extracted code comments for `tests/integration/`, anchored by file and nearby sy
 - `data->chunk->size = is_first ? SRC_BYTES : 0u;` — One picture, then empty buffers, as when only the pointer moves: the share must keep showing the picture.
 - `static GDBusMessage *portal_filter(GDBusConnection *bus,` — Counts `Close` calls on request and session paths, which have no registered object.
 - `static void test_closed_window_ends_the_share(uint8_t *out) {` — The source disappears without a `Closed` signal; the stream must not move to another source.
+
+## `test_idle_wayland.c`
+- **File overview:** Wayland idle time against a real headless Sway, with `wtype` as the keyboard. Exits with 77 (skipped) outside Sway; run it with `tools/ci/idle_wayland.sh`.
+- `static void test_stop_right_after_start(void) {` — Stops the thread at whatever point of connecting it has reached.
+- `static void test_compositor_exit(void) {` — Last on purpose: it ends the session. The idle time must become unknown, not freeze.

@@ -660,6 +660,14 @@ static int main_timed_wait_ms(const MainCtx *m) {
     return wait_ms;
 }
 
+static void main_update_screensaver(const MainCtx *m) {
+    if (workspaces_needs_display_on(&m->workspaces)) {
+        SDL_DisableScreenSaver();
+    } else {
+        SDL_EnableScreenSaver();
+    }
+}
+
 static void main_run_loop(MainCtx *m) {
     m->last_frame_ns = SDL_GetTicksNS();
     if (m->app->needs_redraw) {
@@ -705,6 +713,7 @@ static void main_run_loop(MainCtx *m) {
         workspaces_tick(&m->workspaces, (int64_t)SDL_GetTicks());
         workspaces_update(&m->workspaces, &m->frame);
         m->app = workspaces_active(&m->workspaces);
+        main_update_screensaver(m);
         bool is_animation_due = m->has_glyph_backlog || SDL_GetTicks() >= emote_due_ms ||
                                 app_call_is_animating(m->app);
         if (is_animation_due || (m->screenshot_at_ms != 0 && SDL_GetTicks() >= m->screenshot_at_ms)) {
@@ -724,6 +733,7 @@ static void main_run_loop(MainCtx *m) {
 
 static ErrCode main_init(MainCtx *m, AppConfig *config) {
     bool is_explicit_account = config->user_name[0] != '\0' || config->has_explicit_server || config->has_explicit_db;
+    SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "1");
     if (crypto_init() != ERR_OK || !SDL_Init(SDL_INIT_VIDEO) || !TTF_Init()) {
         LOG_ERROR("initialisation failed: %s", SDL_GetError());
         return ERR_IO;

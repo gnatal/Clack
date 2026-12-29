@@ -118,7 +118,7 @@ includes `<windows.h>`, `<winsock2.h>` or `<sys/socket.h>` directly.
 | `src/platform/plat_paths.*` | `core` | Per-user data/config/cache directories: `~/Library/Application Support` (macOS), XDG dirs (Linux), `%APPDATA%` (Windows). `plat_resolve_dir` is pure and unit-tested for all three OSes on any host. |
 | `src/platform/plat_proc.*` | `core` | `posix_spawnp` with an argv array (`plat_spawn`), child reaping, server process setup (`SIGPIPE`, `RLIMIT_NOFILE`, Winsock start-up). |
 | `src/platform/plat_time.*` | `core` | `localtime_r`/`gmtime_r` vs `localtime_s`/`gmtime_s`, UTC offset. |
-| `src/platform/plat_idle.c` | `core` (client only) | Seconds since last input (see §6). |
+| `src/platform/plat_idle.c`, `plat_idle_wayland.c` | `core` (client only) | Milliseconds since last input (see §6). |
 | `src/platform/plat_url_scheme.*` | `core` (client only) | `clack --register-url-handler`. |
 | `src/crypto/keychain_{macos,linux,win32}.c` | `core` | One is compiled, chosen by CMake. |
 
@@ -157,14 +157,25 @@ round trip (macOS CI does, because its runners have no unlocked keychain).
 | --- | --- | --- |
 | Banners | `notify-send` through `plat_spawn` (argv array, `--` before positional arguments) | `Shell_NotifyIconW` balloon on the Clack window, shown by Windows 10/11 as a toast |
 | Tray | SDL3 tray (StatusNotifierItem; needs an SNI host) | SDL3 tray (notification area) |
-| Idle time for auto-Away | `org.gnome.Mutter.IdleMonitor`, then `org.freedesktop.ScreenSaver` over D-Bus (250 ms timeout, needs GIO at build time), then X11 XScreenSaver loaded with `dlopen` | `GetLastInputInfo` |
+| Idle time for auto-Away | Wayland `ext-idle-notify-v1`, then `org.gnome.Mutter.IdleMonitor` and `org.freedesktop.ScreenSaver` over D-Bus (250 ms timeout, needs GIO at build time), then, in X11 sessions, XScreenSaver. The Wayland and X11 libraries are loaded with `dlopen` | `GetLastInputInfo` |
 | `clack://` links | `.desktop` file + `xdg-mime` | `HKCU\Software\Classes\clack` |
 | Fonts | DejaVu, Noto Sans or Liberation; Noto Color Emoji | Segoe UI, Segoe UI Symbol, Consolas; Segoe UI Emoji |
 | HiDPI | `SDL_WINDOW_HIGH_PIXEL_DENSITY` (fractional scaling on Wayland) | same (per-monitor DPI awareness) |
 
-On a pure Wayland session that is neither GNOME nor exposes
-`org.freedesktop.ScreenSaver` (for example some wlroots compositors), idle
-time is unknown and auto-Away does not trigger; manual Away still works.
+**Idle time on Wayland.** Sway, Hyprland and other compositors with
+`ext-idle-notify-v1` report when input stops and returns.
+`src/platform/plat_idle_wayland.c` listens on its own connection and thread.
+`tools/ci/idle_wayland.sh <build-dir>` tests it in a headless Sway (needs
+`sway` and `wtype`); CI runs it.
+
+- Away can come up to 10 seconds later than the chosen timeout.
+- With version 1 of the protocol (Sway 1.10), a visible window that keeps the
+  screen on counts as activity. Version 2 (Sway 1.11) ignores such windows.
+- Clack lets the screen turn off, except during calls, huddles and video
+  playback. SDL 3.2 cannot undo that on Wayland, so with version 1 auto-Away
+  stops after the first call or video until Clack restarts.
+- If a compositor offers none of these sources, only input to the Clack
+  window counts, so working in another app can set you to Away.
 
 ### `clack://` registration
 
@@ -241,5 +252,5 @@ release (see [`release_checklist.md`](release_checklist.md)):
 - **Tightened Windows Data-Directory ACLs (`src/platform/plat_fs.c`):** `plat_mkdir_private`, `plat_chmod_private_dir`, and `plat_chmod_private_file` now apply a protected DACL (`D:P(A;OICI;GA;;;OW)(A;OICI;GA;;;SY)`) via `SetNamedSecurityInfoW` so only the owning user and SYSTEM can access local databases and secret files.
 - **Windows `clack_server` Live Reload (`server/main.c`):** Added a named Win32 event (`Local\ClackServerReload`) and waiter thread equivalent to POSIX `SIGHUP`.
 - **Portable Unit Tests on Windows:** Ported `test_unfurl`, `test_reminders`, `test_segment_log`, and `test_server_config` away from POSIX-only headers/APIs and enabled them on Windows CI.
-- **Wayland `ext-idle-notify-v1` (`src/platform/plat_idle.c`):** Added a `dlopen("libwayland-client.so.0")` fallback for wlroots-based compositors without `org.freedesktop.ScreenSaver`.
+- **Wayland `ext-idle-notify-v1`:** Added a first fallback that always reported 0 ms. It was replaced by `src/platform/plat_idle_wayland.c` (see §6).
 - **Automated Desktop Smoke Checks:** Added `tools/ci/smoke_desktop.sh` covering CLI/hub smoke, sign-in/E2EE, calls/huddles, VS Code theme import, attachments, notifications, and HiDPI text caching.

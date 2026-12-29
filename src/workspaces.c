@@ -202,6 +202,17 @@ bool workspaces_has_backlog(const Workspaces *ws) {
     return false;
 }
 
+bool workspaces_needs_display_on(const Workspaces *ws) {
+    for (uint32_t i = 0; i < ws->count; i++) {
+        const AppState *app = ws->apps[i];
+        bool is_video_playing = app_media_is_animating(app) && app->playback.status.has_video;
+        if (is_video_playing || app_call_is_animating(app)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool workspaces_should_quit(const Workspaces *ws) {
     for (uint32_t i = 0; i < ws->count; i++) {
         if (ws->apps[i]->should_quit) {

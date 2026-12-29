@@ -108,7 +108,7 @@ While DND is active:
 
 **Presence:**
 - **Choosing a status:** the status dialog sets *Active*, *Away* or *Do not disturb*. With several devices, the hub shows DND if any device is DND, and Away only if every device is away.
-- **Automatic away:** after the idle timeout (5, 10, 15, 30 or 60 minutes, or never; default 10) without input, the client sends AWAY. On macOS the timeout uses the **system-wide** idle time (`CGEventSourceSecondsSinceLastEventType`), so typing in another app counts as activity. Elsewhere it uses input to the Clack window. Any input sets you back to your chosen presence.
+- **Automatic away:** after the idle timeout (5, 10, 15, 30 or 60 minutes, or never; default 10) without input, the client sends AWAY. The timeout uses the **system-wide** idle time (sources in §7), so typing in another app counts as activity. Where the desktop does not report it, only input to the Clack window counts. Any input sets you back to your chosen presence.
 - **Emoji status:** a shortcode plus text, with a "clear after" choice (30 min, 1 h, 4 h, today, this week, never). The hub stores the expiry and clears the status itself, so it disappears even when every device is offline.
 
 ## 7. OS integration (`src/ui/platform/os_notify.c`)
@@ -123,7 +123,7 @@ One `OsNotify` per window, owned by `workspaces.c` and lent to every workspace. 
 | Attention | Dock bounce (`SDL_FlashWindow`) | taskbar urgency hint | taskbar flash |
 | Tray / menu bar | SDL3 tray: Show Clack, Do Not Disturb (1 h), Quit | same | same |
 | Sound | synthesized two-note chime through SDL3 audio (no files) | same | same |
-| Idle (auto Away) | `CGEventSourceSecondsSinceLastEventType` | Mutter IdleMonitor or `org.freedesktop.ScreenSaver` over D-Bus, then X11 XScreenSaver (loaded with `dlopen`) | `GetLastInputInfo` |
+| Idle (auto Away) | `CGEventSourceSecondsSinceLastEventType` | Wayland `ext-idle-notify-v1` (Sway, Hyprland and others), then Mutter IdleMonitor or `org.freedesktop.ScreenSaver` over D-Bus, then X11 XScreenSaver (X11 sessions only) | `GetLastInputInfo` |
 
 The SDL3 tray is a StatusNotifierItem on Linux (it needs a desktop with an SNI host, such as KDE or GNOME with the AppIndicator extension) and a notification-area icon on Windows. The Windows banner uses its own short-lived notification-area icon on the Clack window; it is removed 10 seconds after the last banner.
 

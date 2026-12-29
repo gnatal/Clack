@@ -83,4 +83,4 @@ UI-side OS integration: notifications and accessibility.
 - `void os_notify_attention(OsNotify *notify);` — Bounces the Dock icon / flashes the taskbar entry until focused.
 - `void os_notify_set_badge(OsNotify *notify, uint32_t count);` — 0 clears the badge. Also updates the tray tooltip.
 - `OsNotifyAction os_notify_poll(OsNotify *notify);` — Reaps finished helper processes; returns the next tray action.
-- `int64_t os_notify_system_idle_ms(void);` — Milliseconds since the last keyboard/mouse input anywhere; -1 when the platform does not say (see platform/plat_idle.h). May take a D-Bus round trip on Linux: call it rarely.
+- `int64_t os_notify_system_idle_ms(void);` — Milliseconds since the last keyboard/mouse input anywhere; -1 when the platform does not say (see platform/plat_idle.h). May take a D-Bus round trip on Linux: call it rarely. Counts from `os_notify_create` at the earliest on Wayland.
