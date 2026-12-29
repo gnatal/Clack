@@ -117,7 +117,7 @@ Carried inside the outer UDP relay envelope `[0xC8][relay_token[16]][GroupMediaC
 
 - All 30 header bytes are bound as AEAD Additional Authenticated Data (AAD).
 - The 24-byte nonce is constructed from `(huddle_id, epoch, sender_id_fold, seq)`.
-- **Immediate Key Rotation:** Whenever `PACKET_HUDDLE_PARTICIPANTS` reports a join or leave, each remaining participant removes any departed peer's `rx_key`, calls `group_media_crypto_rotate()` to generate a fresh `tx_key` and bump `tx_epoch`, and distributes the new key pairwise via `PACKET_HUDDLE_KEY`. Departed peers cannot decrypt subsequent epochs, and key downgrades (`epoch < peer->epoch`) are rejected.
+- **Immediate Key Rotation:** Whenever `PACKET_HUDDLE_PARTICIPANTS` reports a join or leave, each remaining participant removes any departed peer's `rx_key`, calls `group_media_crypto_rotate()` to generate a fresh `tx_key` and bump `tx_epoch`, and distributes the new key pairwise via `PACKET_HUDDLE_KEY`. A participant whose `media_pubkey` changed (they left and came back) counts as departed first. Departed peers cannot decrypt subsequent epochs, and key downgrades (`epoch < peer->epoch`) are rejected.
 
 ---
 
@@ -131,7 +131,7 @@ Carried inside the outer UDP relay envelope `[0xC8][relay_token[16]][GroupMediaC
 
 ## 4. Ephemeral Screen Annotation Wire Format (`CALL_MEDIA_ANNOTATE = 6`)
 
-Carried inside the decrypted `GroupMediaCrypto` payload (`MEDIA_FLAG_ANNOTATE`) after the 5-byte `CallMediaKind` + `timestamp_ms` header:
+The desktop client sends it in 1:1 calls, inside the decrypted `MediaCrypto` payload. The same body fits a huddle's `GroupMediaCrypto` payload. Both use `MEDIA_FLAG_ANNOTATE`, and the body comes after the 5-byte `CallMediaKind` + `timestamp_ms` header:
 
 ```text
 kind        : u8    (1 = FREEHAND, 2 = ARROW, 3 = CLEAR)

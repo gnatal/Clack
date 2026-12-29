@@ -7,13 +7,11 @@
 
 #include "core/calendar.h"
 #include "core/err.h"
-#include "crypto/media_crypto.h"
 #include "media/call_engine.h"
 #include "media/call_recorder.h"
 #include "media/captions.h"
 #include "media/screen_annotate.h"
-#include "media/screen_capture.h"
-#include "net/jitter.h"
+#include "media/huddle_media.h"
 #include "net/protocol.h"
 #include "net/transport.h"
 
@@ -49,6 +47,9 @@ typedef struct {
   uint32_t remote_tex_gen;
   uint8_t *frame_copy_buf;
   CallDeviceList devices;
+  AnnotateCanvas annotations;
+  AnnotateDrag annotate_drag;
+  bool is_draw_tool_on;
 } AppCall;
 
 #define APP_MAX_HUDDLE_ROOMS 32u
@@ -63,6 +64,16 @@ typedef struct {
 } AppHuddleRoom;
 
 typedef struct {
+  uint64_t user_id;
+  SDL_Texture *texture;
+  uint32_t width;
+  uint32_t height;
+  uint32_t generation;
+  bool has_video;
+  bool is_screen;
+} AppHuddleVideo;
+
+typedef struct {
   AppHuddleRoom rooms[APP_MAX_HUDDLE_ROOMS];
   bool is_joined;
   uint64_t huddle_id;
@@ -74,15 +85,14 @@ typedef struct {
   uint64_t active_speaker_id;
   uint64_t sharing_user_id;
   bool any_recording;
-  bool is_annotating;
-  GroupMediaCrypto *crypto;
-  MultiJitterPool *jitter;
-  AnnotateCanvas annotations;
+  HuddleMedia *media;
+  CallEngine *engine;
+  bool is_media_running;
+  bool has_media_failed;
+  CallSnapshot snap;
+  AppHuddleVideo videos[PROTO_HUDDLE_MAX_PARTICIPANTS];
+  uint8_t *frame_buf;
   CaptionBuffer captions;
-  CallRecorder *recorder;
-  ScreenCapture *screen_cap;
-  ScreenSource screen_sources[SCREEN_MAX_SOURCES];
-  uint32_t screen_source_count;
   CalendarSchedule calendar;
   bool calendar_loaded;
 } AppHuddle;
@@ -107,13 +117,37 @@ void app_call_refresh_devices(AppState *state);
 void app_call_select_mic(AppState *state, uint32_t index);
 void app_call_select_speaker(AppState *state, uint32_t index);
 void app_call_select_camera(AppState *state, uint32_t index);
+void app_call_apply_blur(AppState *state);
+bool app_call_store_frame(SDL_Renderer *renderer, SDL_Texture **texture, const uint8_t *i420, uint32_t width,
+                          uint32_t height, uint32_t *texture_w, uint32_t *texture_h);
+
+bool app_call_can_draw(const AppState *state);
+void app_call_toggle_draw(AppState *state);
+void app_call_clear_drawings(AppState *state);
+bool app_call_has_drawings(const AppState *state);
+void app_call_draw_begin(AppState *state, float x, float y);
+void app_call_draw_update(AppState *state, float x, float y);
+void app_call_draw_end(AppState *state);
+bool app_call_draw_is_active(const AppState *state);
+void app_call_receive_drawing(AppState *state, const AnnotateStroke *stroke);
+void app_call_drawings_tick(AppState *state);
+void app_call_drawings_reset(AppState *state);
 
 void app_huddle_init(AppState *state);
 void app_huddle_shutdown(AppState *state);
 void app_huddle_on_net_event(AppState *state, const NetEvent *evt);
+bool app_huddle_on_server_error(AppState *state, ErrCode code);
 void app_huddle_on_connection_change(AppState *state, bool is_online);
 const AppHuddleRoom *app_huddle_find_channel(const AppState *state,
                                              uint64_t channel_id);
+void app_huddle_sync_flags(AppState *state, uint8_t flags);
+ErrCode app_huddle_media_open(AppState *state, uint64_t huddle_id);
+void app_huddle_media_start(AppState *state);
+void app_huddle_media_stop(AppState *state);
+void app_huddle_media_close(AppState *state);
+void app_huddle_media_use_devices(AppState *state);
+void app_huddle_drain(AppState *state);
+const AppHuddleVideo *app_huddle_video(const AppState *state, uint64_t user_id);
 void app_huddle_toggle_current(AppState *state);
 void app_huddle_leave(AppState *state);
 void app_huddle_toggle_mute(AppState *state);
@@ -123,7 +157,6 @@ void app_huddle_toggle_recording(AppState *state);
 void app_huddle_toggle_blur(AppState *state);
 void app_huddle_toggle_captions(AppState *state);
 void app_huddle_open_thread(AppState *state);
-void app_huddle_clear_annotations(AppState *state);
 void app_huddle_load_calendar(AppState *state, const char *ics_path);
 
 #endif

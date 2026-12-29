@@ -90,6 +90,7 @@ static const char *a11y_fallback_label(UiHitKind kind) {
     case UI_HIT_NEW_CHANNEL:         return TR("New channel");
     case UI_HIT_AVATAR_CROP:         return TR("Photo crop");
     case UI_HIT_AVATAR_ZOOM:         return TR("Photo zoom");
+    case UI_HIT_CALL_SHARED_SCREEN:  return TR("Shared screen");
     case UI_HIT_STAGE_ERROR_DISMISS: return TR("Dismiss");
     default:                         return TR("Button");
     }

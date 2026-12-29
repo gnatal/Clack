@@ -7,11 +7,15 @@
 
 #include "core/err.h"
 #include "crypto/crypto.h"
+#include "media/call_recorder.h"
 #include "media/call_video.h"
+#include "media/huddle_media.h"
+#include "media/screen_annotate.h"
 #include "net/protocol.h"
 
 #define CALL_MAX_DEVICES       16u
 #define CALL_DEVICE_NAME_BYTES 96u
+#define CALL_ANNOTATE_QUEUE    32u
 #define CALL_I420_MAX_BYTES    ((size_t)CALL_VIDEO_MAX_W * (size_t)CALL_VIDEO_MAX_H * 3u / 2u)
 
 typedef enum {
@@ -62,6 +66,7 @@ typedef struct {
     CallQuality quality;
     char safety_code[CRYPTO_SAFETY_CODE_CHARS];
     bool has_remote_video;
+    bool has_remote_screen;
 } CallSnapshot;
 
 typedef struct {
@@ -94,6 +99,20 @@ ErrCode call_engine_prepare_answer(CallEngine *engine, bool relay_only,
 
 ErrCode call_engine_start_active(CallEngine *engine, const CallActiveParams *params);
 
+typedef struct {
+    HuddleMedia *media;
+    const char *hub_host;
+    uint16_t relay_udp_port;
+    uint8_t relay_token[PROTO_RELAY_TOKEN_BYTES];
+    bool is_muted;
+} CallHuddleParams;
+
+ErrCode call_engine_start_huddle(CallEngine *engine, const CallHuddleParams *params);
+void call_engine_force_keyframe(CallEngine *engine);
+
+void call_engine_start_recording(CallEngine *engine, CallRecorder **recorder);
+void call_engine_stop_recording(CallEngine *engine);
+
 void call_engine_stop(CallEngine *engine);
 
 void call_engine_set_muted(CallEngine *engine, bool is_muted);
@@ -111,6 +130,9 @@ void call_engine_selected_devices(const CallEngine *engine, uint32_t *out_mic,
 void call_engine_on_audio_device_removed(CallEngine *engine, uint32_t device_id);
 void call_engine_on_camera_device_removed(CallEngine *engine, uint32_t cam_id);
 void call_engine_on_camera_permission(CallEngine *engine, bool approved);
+
+ErrCode call_engine_send_annotation(CallEngine *engine, const AnnotateStroke *stroke);
+uint32_t call_engine_take_annotations(CallEngine *engine, AnnotateStroke *out, uint32_t cap);
 
 CallSnapshot call_engine_snapshot(const CallEngine *engine);
 

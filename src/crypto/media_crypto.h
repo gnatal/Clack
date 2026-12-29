@@ -56,6 +56,8 @@ void group_media_crypto_public_key(const GroupMediaCrypto *gmc,
                                    uint8_t out_key[CRYPTO_PUBLIC_KEY_BYTES]);
 uint32_t group_media_crypto_epoch(const GroupMediaCrypto *gmc);
 
+ErrCode group_media_crypto_bind(GroupMediaCrypto *gmc, uint64_t huddle_id);
+
 ErrCode group_media_crypto_rotate(GroupMediaCrypto *gmc);
 
 ErrCode group_media_crypto_seal_key(const GroupMediaCrypto *gmc,

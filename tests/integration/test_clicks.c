@@ -35,6 +35,7 @@
 #include "ui/components/settings/settings_modal.h"
 #include "ui/platform/a11y.h"
 #include "ui/render/clay_util.h"
+#include "ui/render/render.h"
 #include "ui/render/text.h"
 #include "ui/render/view.h"
 
@@ -149,6 +150,9 @@ static const HitCase ACTION_HIT_CASES[] = {
     {CALL_BAR_MUTE_ID, 0u, UI_HIT_CALL_MUTE, 0u},
     {CALL_BAR_CAM_ID, 0u, UI_HIT_CALL_CAMERA, 0u},
     {CALL_BAR_SCREEN_ID, 0u, UI_HIT_CALL_SCREEN, 0u},
+    {CALL_BAR_DRAW_ID, 0u, UI_HIT_CALL_DRAW, 0u},
+    {CALL_BAR_CLEAR_DRAWINGS_ID, 0u, UI_HIT_CALL_CLEAR_DRAWINGS, 0u},
+    {CALL_BAR_SHARED_SCREEN_ID, 0u, UI_HIT_CALL_SHARED_SCREEN, 0u},
     {CALL_BAR_BLUR_ID, 0u, UI_HIT_CALL_BLUR, 0u},
     {CALL_BAR_HANGUP_ID, 0u, UI_HIT_CALL_HANGUP, 0u},
     {CHANNEL_HEADER_DEVICES_ID, 0u, UI_HIT_CALL_DEVICES, 0u},
@@ -165,7 +169,6 @@ static const HitCase ACTION_HIT_CASES[] = {
     {HUDDLE_BAR_CAPTIONS_ID, 0u, UI_HIT_HUDDLE_CAPTIONS, 0u},
     {HUDDLE_BAR_THREAD_ID, 0u, UI_HIT_HUDDLE_THREAD, 0u},
     {HUDDLE_BAR_LEAVE_ID, 0u, UI_HIT_HUDDLE_LEAVE, 0u},
-    {HUDDLE_BAR_CLEAR_ANN_ID, 0u, UI_HIT_HUDDLE_CLEAR_ANNOTATE, 0u},
     {CHANNEL_HEADER_TRUST_KEY_ID, 0u, UI_HIT_E2EE_TRUST_KEY, 0u},
     {KEY_NOTICE_TRUST_KEY_ID, 3u, UI_HIT_E2EE_TRUST_KEY, 4u},
     {CHANNEL_HEADER_SEARCH_ID, 0u, UI_HIT_SEARCH_OPEN, 0u},
@@ -1213,6 +1216,161 @@ static void check_avatar_crop_editor(ClickHarness *h) {
     test_tmp_remove_dir(dir);
 }
 
+static void check_controls_survive_a_long_session(ClickHarness *h) {
+    harness_layout(h);
+    for (uint32_t i = 0; i < CLAY_TEST_MAX_ELEMENTS * 2u; i += 64u) {
+        clay_util_drop_stale_elements();
+        Clay_BeginLayout();
+        for (uint32_t k = 0; k < 64u; k++) {
+            CLAY({.id = CLAY_IDI("LongSession", i + k), .layout = {.sizing = {CLAY_SIZING_FIXED(4), CLAY_SIZING_FIXED(4)}}}) {}
+        }
+        (void)Clay_EndLayout();
+        Clay_ElementData newest = Clay_GetElementData(CLAY_IDI("LongSession", i + 63u));
+        CHECK(newest.found && newest.boundingBox.width == 4.0f);
+    }
+    CHECK(harness_find_box(h, CLAY_ID(CHANNEL_HEADER_CALL_ID), NULL));
+}
+
+static uint32_t count_strokes(const AppState *state, uint64_t sender_id) {
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < ANNOTATE_MAX_STROKES; i++) {
+        const AnnotateCanvas *canvas = &state->call.annotations;
+        count += (canvas->is_used[i] && canvas->strokes[i].sender_id == sender_id) ? 1u : 0u;
+    }
+    return count;
+}
+
+static void check_viewer_draws(ClickHarness *h) {
+    AppState *state = h->state;
+    AppCall *c = &state->call;
+    Clay_BoundingBox box = {0};
+    CHECK(harness_find_box(h, CLAY_ID(CALL_BAR_SHARED_SCREEN_ID), &box));
+    CHECK(SDL_fabsf(box.width / box.height - 16.0f / 9.0f) < 0.02f && box.width > 240.0f);
+    float cx = box.x + box.width * 0.5f;
+    float cy = box.y + box.height * 0.5f;
+    CHECK(harness_press_point(h, cx, cy).kind == UI_HIT_CALL_SHARED_SCREEN);
+    CHECK(!app_call_draw_is_active(state));
+
+    harness_click_id(h, CLAY_ID(CALL_BAR_DRAW_ID), UI_HIT_CALL_DRAW, 0u);
+    CHECK(c->is_draw_tool_on);
+    CHECK(harness_press_point(h, cx, cy).kind == UI_HIT_CALL_SHARED_SCREEN);
+    CHECK(app_call_draw_is_active(state));
+    app_handle_pointer_drag(state, box.x + box.width * 0.75f, cy, &h->frame);
+    app_handle_pointer_release(state, box.x + box.width + 900.0f, cy, &h->frame);
+    CHECK(!app_call_draw_is_active(state) && count_strokes(state, USER_SELF) == 1u);
+    const AnnotateStroke *stroke = &c->annotations.strokes[0];
+    CHECK(stroke->point_count == 3u && stroke->points[2].x == 65535u);
+    CHECK(SDL_abs((int)stroke->points[0].x - 32768) < 200 && SDL_abs((int)stroke->points[1].x - 49151) < 200);
+
+    (void)harness_press_point(h, box.x, box.y);
+    for (uint32_t i = 1; i <= 100u; i++) {
+        app_handle_pointer_drag(state, box.x + box.width * (float)i / 100.0f, cy, &h->frame);
+    }
+    app_handle_pointer_release(state, box.x + box.width, cy, &h->frame);
+    CHECK(count_strokes(state, USER_SELF) == 5u);
+
+    harness_click_id(h, CLAY_ID(CALL_BAR_CLEAR_DRAWINGS_ID), UI_HIT_CALL_CLEAR_DRAWINGS, 0u);
+    CHECK(!app_call_has_drawings(state));
+    CHECK(!harness_find_box(h, CLAY_ID(CALL_BAR_CLEAR_DRAWINGS_ID), NULL));
+
+    (void)harness_press_point(h, cx, cy);
+    app_handle_pointer_drag(state, cx + 60.0f, cy, &h->frame);
+    CHECK(count_strokes(state, USER_SELF) == 1u);
+    c->snap.has_remote_screen = false;
+    app_call_drawings_tick(state);
+    CHECK(!app_call_draw_is_active(state) && !app_call_has_drawings(state));
+    CHECK(!harness_find_box(h, CLAY_ID(CALL_BAR_DRAW_ID), NULL));
+}
+
+static void check_sharer_sees_drawings(ClickHarness *h) {
+    AppState *state = h->state;
+    AppCall *c = &state->call;
+    AnnotateStroke stroke = {.sender_id = USER_SELF, .stroke_id = 1u, .kind = ANNOTATE_FREEHAND,
+                             .color_rgba = 0xFF3B30FFu, .width_px = 4u, .point_count = 2u};
+    stroke.points[1] = (AnnotatePoint){65535u, 65535u};
+    app_call_receive_drawing(state, &stroke);
+    CHECK(!app_call_has_drawings(state));
+
+    c->snap.screen_enabled = true;
+    app_call_receive_drawing(state, &stroke);
+    CHECK(count_strokes(state, USER_ALICE) == 1u && count_strokes(state, USER_SELF) == 0u);
+    CHECK(harness_find_box(h, CLAY_ID(CALL_BAR_OWN_SCREEN_ID), NULL));
+
+    Clay_RenderCommandArray commands = ui_build_layout(state, h->text, &h->frame);
+    uint32_t inks = 0;
+    for (int32_t i = 0; i < commands.length; i++) {
+        const Clay_RenderCommand *cmd = Clay_RenderCommandArray_Get(&commands, i);
+        const UiCustom *custom = (cmd->commandType == CLAY_RENDER_COMMAND_TYPE_CUSTOM)
+                                     ? cmd->renderData.custom.customData : NULL;
+        if (custom != NULL && custom->kind == UI_CUSTOM_SHARED_SCREEN) {
+            inks += custom->data.shared_screen.stroke_count;
+            CHECK(SDL_fabsf(cmd->boundingBox.width / cmd->boundingBox.height - 16.0f / 9.0f) < 0.02f);
+        }
+    }
+    CHECK(inks == 1u);
+    if (h->text != NULL) {
+        (void)ui_render(state->renderer, h->text, commands, true);
+    }
+    arena_reset(&h->frame);
+    c->snap.screen_enabled = false;
+    app_call_drawings_tick(state);
+    CHECK(!app_call_has_drawings(state));
+}
+
+static void check_shared_screen_drawing(ClickHarness *h) {
+    AppState *state = h->state;
+    AppCall *c = &state->call;
+    c->state = CALL_STATE_ACTIVE;
+    c->peer_user_id = USER_ALICE;
+    c->snap.has_remote_video = true;
+    c->snap.has_remote_screen = true;
+    c->remote_tex = SDL_CreateTexture(state->renderer, SDL_PIXELFORMAT_IYUV, SDL_TEXTUREACCESS_STREAMING, 640, 360);
+    c->remote_tex_w = 640u;
+    c->remote_tex_h = 360u;
+    c->local_tex = SDL_CreateTexture(state->renderer, SDL_PIXELFORMAT_IYUV, SDL_TEXTUREACCESS_STREAMING, 640, 360);
+    c->local_tex_w = 640u;
+    c->local_tex_h = 360u;
+    CHECK(c->remote_tex != NULL && c->local_tex != NULL);
+    check_viewer_draws(h);
+    check_sharer_sees_drawings(h);
+    app_call_hangup(state, PROTO_CALL_END_NORMAL);
+    CHECK(c->state == CALL_STATE_IDLE && !c->is_draw_tool_on && c->remote_tex == NULL);
+}
+
+static void check_huddle_panel(ClickHarness *h) {
+    AppState *state = h->state;
+    AppHuddle *huddle = &state->huddle;
+    AppHuddleRoom *room = &huddle->rooms[0];
+    huddle->is_joined = true;
+    huddle->is_media_running = true;
+    huddle->huddle_id = 5u;
+    huddle->channel_id = state->active_channel_id;
+    *room = (AppHuddleRoom){.is_active = true, .huddle_id = 5u, .channel_id = state->active_channel_id, .count = 2u};
+    room->members[0].user_id = USER_SELF;
+    room->members[1].user_id = USER_ALICE;
+    Clay_ElementId screen = CLAY_IDI(HUDDLE_BAR_SHARED_SCREEN_ID, 1);
+    CHECK(!harness_find_box(h, screen, NULL));
+
+    AppHuddleVideo *video = &huddle->videos[0];
+    *video = (AppHuddleVideo){.user_id = USER_ALICE, .width = 640u, .height = 360u, .has_video = true, .is_screen = true};
+    video->texture = SDL_CreateTexture(state->renderer, SDL_PIXELFORMAT_IYUV, SDL_TEXTUREACCESS_STREAMING, 640, 360);
+    Clay_BoundingBox box = {0};
+    CHECK(video->texture != NULL && harness_find_box(h, screen, &box) && box.width > 240.0f);
+    CHECK(SDL_fabsf(box.width / box.height - 16.0f / 9.0f) < 0.02f);
+    CHECK(!harness_find_box(h, CLAY_ID(CALL_BAR_ACCEPT_ID), NULL));
+
+    state->call.state = CALL_STATE_INCOMING;
+    state->call.call_id = 9u;
+    harness_click_id(h, CLAY_ID(CALL_BAR_DECLINE_ID), UI_HIT_CALL_DECLINE, 0u);
+    CHECK(state->call.state == CALL_STATE_IDLE && huddle->is_joined);
+
+    harness_click_id(h, CLAY_ID(HUDDLE_BAR_MUTE_ID), UI_HIT_HUDDLE_MUTE, 0u);
+    CHECK((huddle->self_flags & PROTO_HUDDLE_MUTED) != 0);
+    harness_click_id(h, CLAY_ID(HUDDLE_BAR_LEAVE_ID), UI_HIT_HUDDLE_LEAVE, 0u);
+    CHECK(!huddle->is_joined && video->texture == NULL);
+    memset(room, 0, sizeof(*room));
+}
+
 static bool hit_kind_is_non_action_surface(UiHitKind kind) {
     return kind == UI_HIT_NONE || kind == UI_HIT_MODAL_BACKDROP || kind == UI_HIT_MODAL_PANEL ||
            kind == UI_HIT_PICKER_PANEL || kind == UI_HIT_VIEWER_BACKDROP || kind == UI_HIT_VIEWER_PANEL;
@@ -1317,6 +1475,9 @@ static void run_checks(SDL_Renderer *renderer) {
     check_modal_and_viewer_z_order_clicks(&h);
     check_canvas_checklist_clicks(&h);
     check_avatar_crop_editor(&h);
+    check_shared_screen_drawing(&h);
+    check_huddle_panel(&h);
+    check_controls_survive_a_long_session(&h);
     check_all_hit_kinds_have_handlers(renderer);
 
     app_shutdown(state);

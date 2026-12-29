@@ -23,4 +23,6 @@ typedef struct {
 
 size_t clay_util_list_elements(ClayElementInfo *out, size_t cap);
 
+void clay_util_drop_stale_elements(void);
+
 #endif

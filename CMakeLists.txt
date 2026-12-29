@@ -402,6 +402,7 @@ add_library(clack_media STATIC
     src/media/worker.c
     src/media/player.c
     src/media/call_engine.c
+    src/media/huddle_media.c
     ${CLACK_SCREEN_CAPTURE_SRC}
 )
 target_link_libraries(clack_media PUBLIC clack_core clack_crypto clack_net clack_media_codec $<LINK_ONLY:SDL3::SDL3>
@@ -663,7 +664,9 @@ add_executable(clack
     src/ui/app/account/app_profile.c
     src/ui/app/account/app_avatar_crop.c
     src/ui/app/calls/app_call.c
+    src/ui/app/calls/app_call_draw.c
     src/ui/app/calls/app_huddle.c
+    src/ui/app/calls/app_huddle_media.c
     src/ui/app/account/app_e2ee.c
     src/ui/app/channels/app_group.c
     src/ui/app/channels/app_search.c
@@ -799,7 +802,11 @@ clack_test(test_crypto     tests/unit/test_crypto.c     clack_crypto)
 clack_test(test_e2ee       tests/unit/test_e2ee.c       clack_crypto clack_net clack_db clack_ui_logic PkgConfig::SODIUM)
 clack_test(test_sender_keys tests/unit/test_sender_keys.c clack_crypto)
 # The app layer is not a library: reuse the client's own objects, minus the entry point.
-foreach(app_test test_dm_replay test_auth_refused test_key_change test_moderation_warning test_attachment_errors test_reminder_restore test_unreads_view test_plain_client test_clicks test_canvas_sync)
+set(CLACK_APP_TESTS test_dm_replay test_auth_refused test_key_change test_moderation_warning test_attachment_errors test_reminder_restore test_unreads_view test_plain_client test_clicks test_canvas_sync)
+if(NOT WIN32 AND NOT CLACK_CLIENT_ONLY)
+    list(APPEND CLACK_APP_TESTS test_huddle_calls)
+endif()
+foreach(app_test ${CLACK_APP_TESTS})
     clack_test(${app_test} tests/integration/${app_test}.c
         clack_core clack_crypto clack_keychain clack_net clack_db clack_media clack_ui_logic clay
         clack_platform clack_platform_desktop SDL3::SDL3 SDL3_ttf::SDL3_ttf)
@@ -811,6 +818,10 @@ foreach(app_test test_dm_replay test_auth_refused test_key_change test_moderatio
         target_link_libraries(${app_test} PRIVATE shell32 advapi32 ole32 gdi32 user32)
     endif()
 endforeach()
+if(TARGET test_huddle_calls)
+    target_link_libraries(test_huddle_calls PRIVATE clack_hub)
+    set_tests_properties(test_huddle_calls PROPERTIES TIMEOUT 60)
+endif()
 target_compile_definitions(test_clicks PRIVATE CLACK_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures")
 clack_test(test_auth       tests/unit/test_auth.c       clack_crypto)
 clack_test(test_bot_auth   tests/unit/test_bot_auth.c   clack_crypto)
@@ -967,6 +978,7 @@ if(NOT APPLE)
 endif()
 clack_test(test_call_dsp     tests/unit/test_call_dsp.c     clack_media_codec)
 clack_test(test_call_engine  tests/unit/test_call_engine.c  clack_media SDL3::SDL3)
+clack_test(test_huddle_media tests/unit/test_huddle_media.c clack_media PkgConfig::OPUS)
 
 # ---------------------------------------------------------------------------
 # Fuzzing (Part 3): media decoders and the wire protocol.

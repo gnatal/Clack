@@ -2,6 +2,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "core/log.h"
 #include "crypto/crypto.h"
 #include "platform/plat_fs.h"
 #include "ui/app/app.h"
@@ -34,14 +35,18 @@ static AppHuddleRoom *huddle_find_or_alloc_room(AppHuddle *h, uint64_t channel_i
     return NULL;
 }
 
-static void huddle_refresh_derived_flags(AppHuddle *h) {
+static void huddle_refresh_derived_flags(AppState *state) {
+    AppHuddle *h = &state->huddle;
     h->any_recording = (h->self_flags & PROTO_HUDDLE_RECORDING) != 0;
-    h->sharing_user_id = ((h->self_flags & PROTO_HUDDLE_SCREEN) != 0) ? 1u : 0u;
+    h->sharing_user_id = ((h->self_flags & PROTO_HUDDLE_SCREEN) != 0) ? state->self_user_id : 0u;
     const AppHuddleRoom *room = huddle_find_room_by_channel(h, h->channel_id);
     if (room == NULL) {
         return;
     }
     for (uint8_t i = 0; i < room->count; i++) {
+        if (room->members[i].user_id == state->self_user_id) {
+            continue;
+        }
         if ((room->members[i].state_flags & PROTO_HUDDLE_RECORDING) != 0) {
             h->any_recording = true;
         }
@@ -66,7 +71,7 @@ static void huddle_send_state(AppState *state) {
 
 static void huddle_distribute_keys(AppState *state, const AppHuddleRoom *room) {
     AppHuddle *h = &state->huddle;
-    if (h->crypto == NULL || room == NULL || state->transport == NULL) {
+    if (h->media == NULL || room == NULL || state->transport == NULL) {
         return;
     }
     for (uint8_t i = 0; i < room->count; i++) {
@@ -78,9 +83,8 @@ static void huddle_distribute_keys(AppState *state, const AppHuddleRoom *room) {
         cmd.type = NET_CMD_HUDDLE_KEY;
         cmd.data.huddle_key.huddle_id = h->huddle_id;
         cmd.data.huddle_key.recipient_id = m->user_id;
-        cmd.data.huddle_key.epoch = group_media_crypto_epoch(h->crypto);
-        if (group_media_crypto_seal_key(h->crypto, m->media_pubkey,
-                                        cmd.data.huddle_key.sealed_key) == ERR_OK) {
+        if (huddle_media_seal_key(h->media, m->media_pubkey, cmd.data.huddle_key.sealed_key,
+                                  &cmd.data.huddle_key.epoch) == ERR_OK) {
             app_send_command(state, &cmd);
         }
     }
@@ -88,12 +92,8 @@ static void huddle_distribute_keys(AppState *state, const AppHuddleRoom *room) {
 
 static void huddle_reset_joined(AppState *state) {
     AppHuddle *h = &state->huddle;
-    call_recorder_close(&h->recorder);
-    screen_capture_close(&h->screen_cap);
-    group_media_crypto_destroy(&h->crypto);
-    multi_jitter_destroy(&h->jitter);
+    app_huddle_media_close(state);
     crypto_wipe(h->relay_token, sizeof(h->relay_token));
-    annotate_canvas_clear(&h->annotations);
     captions_clear(&h->captions);
     h->is_joined = false;
     h->huddle_id = 0;
@@ -104,14 +104,12 @@ static void huddle_reset_joined(AppState *state) {
     h->active_speaker_id = 0;
     h->sharing_user_id = 0;
     h->any_recording = false;
-    h->is_annotating = false;
     state->needs_redraw = true;
 }
 
 void app_huddle_init(AppState *state) {
     AppHuddle *h = &state->huddle;
     memset(h, 0, sizeof(*h));
-    annotate_canvas_init(&h->annotations);
     captions_init(&h->captions);
     h->captions.enabled = state->prefs.call_live_captions;
     if (state->prefs.calendar_ics_path[0] != '\0') {
@@ -153,22 +151,17 @@ void app_huddle_toggle_current(AppState *state) {
         app_huddle_leave(state);
         return;
     }
-    if (h->is_joined) {
-        app_huddle_leave(state);
+    app_huddle_leave(state);
+    if (state->call.state == CALL_STATE_OUTGOING || state->call.state == CALL_STATE_ACTIVE) {
+        app_call_hangup(state, PROTO_CALL_END_NORMAL);
     }
     const AppHuddleRoom *existing = app_huddle_find_channel(state, ch->id);
     uint64_t temp_id = (existing != NULL && existing->huddle_id != 0) ? existing->huddle_id : ch->id;
-    ErrCode err = group_media_crypto_create(temp_id, state->self_user_id, &h->crypto);
-    if (err != ERR_OK) {
-        return;
-    }
-    err = multi_jitter_create(&h->jitter);
-    if (err != ERR_OK) {
-        group_media_crypto_destroy(&h->crypto);
+    if (app_huddle_media_open(state, temp_id) != ERR_OK) {
         return;
     }
     uint8_t pubkey[PROTO_KEY_BYTES];
-    group_media_crypto_public_key(h->crypto, pubkey);
+    huddle_media_public_key(h->media, pubkey);
     h->is_joined = true;
     h->channel_id = ch->id;
     h->huddle_id = (existing != NULL) ? existing->huddle_id : 0u;
@@ -207,52 +200,38 @@ void app_huddle_leave(AppState *state) {
     huddle_reset_joined(state);
 }
 
+void app_huddle_sync_flags(AppState *state, uint8_t flags) {
+    if (state->huddle.self_flags == flags) {
+        return;
+    }
+    state->huddle.self_flags = flags;
+    huddle_refresh_derived_flags(state);
+    huddle_send_state(state);
+    state->needs_redraw = true;
+}
+
 void app_huddle_toggle_mute(AppState *state) {
-    if (!state->huddle.is_joined) {
-        return;
-    }
-    state->huddle.self_flags ^= (uint8_t)PROTO_HUDDLE_MUTED;
-    huddle_send_state(state);
-    state->needs_redraw = true;
-}
-
-void app_huddle_toggle_video(AppState *state) {
-    if (!state->huddle.is_joined) {
-        return;
-    }
-    state->huddle.self_flags ^= (uint8_t)PROTO_HUDDLE_VIDEO;
-    huddle_send_state(state);
-    state->needs_redraw = true;
-}
-
-void app_huddle_toggle_screen_share(AppState *state) {
     AppHuddle *h = &state->huddle;
     if (!h->is_joined) {
         return;
     }
-    if ((h->self_flags & PROTO_HUDDLE_SCREEN) != 0) {
-        screen_capture_close(&h->screen_cap);
-        h->self_flags &= (uint8_t)~PROTO_HUDDLE_SCREEN;
-        huddle_refresh_derived_flags(h);
-        huddle_send_state(state);
-        state->needs_redraw = true;
-        return;
+    uint8_t flags = h->self_flags ^ (uint8_t)PROTO_HUDDLE_MUTED;
+    call_engine_set_muted(h->engine, (flags & PROTO_HUDDLE_MUTED) != 0);
+    app_huddle_sync_flags(state, flags);
+}
+
+void app_huddle_toggle_video(AppState *state) {
+    AppHuddle *h = &state->huddle;
+    if (h->is_media_running) {
+        call_engine_set_camera(h->engine, !h->snap.cam_enabled);
     }
-    if (!screen_capture_has_permission() && !screen_capture_request_permission()) {
-        return;
+}
+
+void app_huddle_toggle_screen_share(AppState *state) {
+    AppHuddle *h = &state->huddle;
+    if (h->is_media_running) {
+        call_engine_set_screen_share(h->engine, !h->snap.screen_enabled);
     }
-    h->screen_source_count = 0;
-    screen_capture_list_sources(h->screen_sources, SCREEN_MAX_SOURCES, &h->screen_source_count);
-    uint64_t src_id = (h->screen_source_count > 0) ? h->screen_sources[0].id : 0u;
-    bool is_win = (h->screen_source_count > 0) ? h->screen_sources[0].is_window : false;
-    ErrCode err = screen_capture_open(src_id, is_win, 640u, 360u, &h->screen_cap);
-    if (err != ERR_OK) {
-        return;
-    }
-    h->self_flags |= (uint8_t)PROTO_HUDDLE_SCREEN;
-    huddle_refresh_derived_flags(h);
-    huddle_send_state(state);
-    state->needs_redraw = true;
 }
 
 static bool huddle_recording_path(const AppState *state, char *out, size_t cap) {
@@ -268,34 +247,30 @@ static bool huddle_recording_path(const AppState *state, char *out, size_t cap) 
 
 void app_huddle_toggle_recording(AppState *state) {
     AppHuddle *h = &state->huddle;
-    if (!h->is_joined) {
+    if (!h->is_media_running) {
         return;
     }
-    if (h->recorder != NULL) {
-        call_recorder_close(&h->recorder);
-        h->self_flags &= (uint8_t)~PROTO_HUDDLE_RECORDING;
-        huddle_refresh_derived_flags(h);
-        huddle_send_state(state);
-        state->needs_redraw = true;
+    if ((h->self_flags & PROTO_HUDDLE_RECORDING) != 0) {
+        call_engine_stop_recording(h->engine);
+        app_huddle_sync_flags(state, h->self_flags & (uint8_t)~PROTO_HUDDLE_RECORDING);
         return;
     }
     char path[APP_MAX_PATH_BYTES];
     if (!huddle_recording_path(state, path, sizeof(path))) {
         return;
     }
-    ErrCode err = call_recorder_open(path, 48000u, 0u, 0u, &h->recorder);
-    if (err != ERR_OK) {
+    CallRecorder *recorder = NULL;
+    if (call_recorder_open(path, CALL_AUDIO_RATE, 0u, 0u, &recorder) != ERR_OK) {
         return;
     }
-    h->self_flags |= (uint8_t)PROTO_HUDDLE_RECORDING;
-    huddle_refresh_derived_flags(h);
-    huddle_send_state(state);
-    state->needs_redraw = true;
+    call_engine_start_recording(h->engine, &recorder);
+    app_huddle_sync_flags(state, h->self_flags | (uint8_t)PROTO_HUDDLE_RECORDING);
 }
 
 void app_huddle_toggle_blur(AppState *state) {
     state->prefs.call_background_blur = !state->prefs.call_background_blur;
     (void)ui_prefs_save(state->prefs_path, &state->prefs);
+    app_call_apply_blur(state);
     state->needs_redraw = true;
 }
 
@@ -317,11 +292,6 @@ void app_huddle_open_thread(AppState *state) {
     app_thread_open(state, h->channel_id, h->thread_id);
 }
 
-void app_huddle_clear_annotations(AppState *state) {
-    annotate_canvas_clear(&state->huddle.annotations);
-    state->needs_redraw = true;
-}
-
 void app_huddle_load_calendar(AppState *state, const char *ics_path) {
     if (ics_path == NULL || ics_path[0] == '\0') {
         return;
@@ -338,124 +308,149 @@ void app_huddle_load_calendar(AppState *state, const char *ics_path) {
     state->needs_redraw = true;
 }
 
-void app_huddle_on_net_event(AppState *state, const NetEvent *evt) {
+static const ProtoHuddleMember *huddle_find_member(const AppHuddleRoom *room, uint64_t user_id) {
+    for (uint8_t i = 0; i < room->count; i++) {
+        if (room->members[i].user_id == user_id) {
+            return &room->members[i];
+        }
+    }
+    return NULL;
+}
+
+static bool huddle_has_same_key(const AppHuddleRoom *room, uint64_t user_id, const uint8_t key[PROTO_KEY_BYTES]) {
+    const ProtoHuddleMember *member = huddle_find_member(room, user_id);
+    return member != NULL && memcmp(member->media_pubkey, key, PROTO_KEY_BYTES) == 0;
+}
+
+static bool huddle_is_taken_over(const AppState *state, const AppHuddleRoom *room) {
+    const AppHuddle *h = &state->huddle;
+    if (h->relay_udp_port == 0 || h->media == NULL) {
+        return false;
+    }
+    uint8_t own_key[PROTO_KEY_BYTES];
+    huddle_media_public_key(h->media, own_key);
+    return !huddle_has_same_key(room, state->self_user_id, own_key);
+}
+
+static void huddle_apply_relay(AppState *state, const NetEvent *evt) {
     AppHuddle *h = &state->huddle;
-    switch (evt->type) {
-    case NET_EVT_HUDDLE_PARTICIPANTS: {
-        const uint64_t ch_id = evt->data.huddle_participants.channel_id;
-        AppHuddleRoom *room = huddle_find_or_alloc_room(h, ch_id);
-        if (room == NULL) {
-            return;
-        }
-        bool had_prev = room->count > 0;
-        uint8_t prev_count = room->count;
-        ProtoHuddleMember prev_members[PROTO_HUDDLE_MAX_PARTICIPANTS];
-        if (prev_count > 0) {
-            memcpy(prev_members, room->members, sizeof(ProtoHuddleMember) * prev_count);
-        }
+    uint16_t port = evt->data.huddle_participants.relay_udp_port;
+    const uint8_t *token = evt->data.huddle_participants.relay_token;
+    if (port == 0) {
+        return;
+    }
+    if (h->relay_udp_port != port || memcmp(h->relay_token, token, PROTO_RELAY_TOKEN_BYTES) != 0) {
+        app_huddle_media_stop(state);
+        h->relay_udp_port = port;
+        memcpy(h->relay_token, token, PROTO_RELAY_TOKEN_BYTES);
+        app_huddle_media_start(state);
+    }
+}
 
-        room->huddle_id = evt->data.huddle_participants.huddle_id;
-        room->thread_id = evt->data.huddle_participants.thread_id;
-        room->count = evt->data.huddle_participants.count;
-        if (room->count > 0) {
-            memcpy(room->members, evt->data.huddle_participants.members,
-                   sizeof(ProtoHuddleMember) * room->count);
-        } else {
-            room->is_active = false;
+static void huddle_apply_joined_room(AppState *state, const AppHuddleRoom *room, const AppHuddleRoom *before,
+                                     const NetEvent *evt) {
+    AppHuddle *h = &state->huddle;
+    if (room->huddle_id == 0 || room->count == 0 || huddle_is_taken_over(state, room)) {
+        huddle_reset_joined(state);
+        return;
+    }
+    bool is_id_new = h->huddle_id != room->huddle_id;
+    h->huddle_id = room->huddle_id;
+    if (room->thread_id != 0) {
+        h->thread_id = room->thread_id;
+    }
+    for (uint8_t i = 0; i < before->count; i++) {
+        const ProtoHuddleMember *old = &before->members[i];
+        if (old->user_id != state->self_user_id && !huddle_has_same_key(room, old->user_id, old->media_pubkey)) {
+            huddle_media_remove_peer(h->media, old->user_id);
         }
+    }
+    ErrCode err = is_id_new ? huddle_media_bind(h->media, h->huddle_id) : huddle_media_rotate(h->media);
+    if (err != ERR_OK) {
+        app_huddle_leave(state);
+        return;
+    }
+    huddle_distribute_keys(state, room);
+    call_engine_force_keyframe(h->engine);
+    huddle_apply_relay(state, evt);
+    huddle_refresh_derived_flags(state);
+}
 
-        if (h->is_joined && h->channel_id == ch_id) {
-            if (room->huddle_id == 0 || room->count == 0) {
-                huddle_reset_joined(state);
-                return;
+static void huddle_on_participants(AppState *state, const NetEvent *evt) {
+    AppHuddle *h = &state->huddle;
+    AppHuddleRoom *room = huddle_find_or_alloc_room(h, evt->data.huddle_participants.channel_id);
+    if (room == NULL) {
+        return;
+    }
+    AppHuddleRoom before = *room;
+    room->huddle_id = evt->data.huddle_participants.huddle_id;
+    room->thread_id = evt->data.huddle_participants.thread_id;
+    room->count = evt->data.huddle_participants.count;
+    memcpy(room->members, evt->data.huddle_participants.members, sizeof(ProtoHuddleMember) * room->count);
+    room->is_active = room->count > 0;
+    if (h->is_joined && h->channel_id == room->channel_id) {
+        huddle_apply_joined_room(state, room, &before, evt);
+    }
+    state->needs_redraw = true;
+}
+
+static void huddle_on_state(AppState *state, const NetEvent *evt) {
+    AppHuddle *h = &state->huddle;
+    for (uint32_t i = 0; i < APP_MAX_HUDDLE_ROOMS; i++) {
+        AppHuddleRoom *room = &h->rooms[i];
+        if (!room->is_active || room->huddle_id != evt->data.huddle_state.huddle_id) {
+            continue;
+        }
+        if (evt->data.huddle_state.thread_id != 0) {
+            room->thread_id = evt->data.huddle_state.thread_id;
+        }
+        for (uint8_t m = 0; m < room->count; m++) {
+            if (room->members[m].user_id == evt->data.huddle_state.user_id) {
+                room->members[m].state_flags = evt->data.huddle_state.state_flags;
             }
-            bool huddle_id_assigned = (h->huddle_id == 0 && room->huddle_id != 0);
-            h->huddle_id = room->huddle_id;
-            if (room->thread_id != 0) {
-                h->thread_id = room->thread_id;
-            }
-            if (evt->data.huddle_participants.relay_udp_port != 0) {
-                h->relay_udp_port = evt->data.huddle_participants.relay_udp_port;
-                memcpy(h->relay_token, evt->data.huddle_participants.relay_token,
-                       PROTO_RELAY_TOKEN_BYTES);
-            }
-            if (huddle_id_assigned && h->crypto != NULL) {
-                group_media_crypto_destroy(&h->crypto);
-                if (group_media_crypto_create(h->huddle_id, state->self_user_id, &h->crypto) == ERR_OK) {
-                    huddle_distribute_keys(state, room);
-                }
-            } else if (had_prev && h->crypto != NULL) {
-                for (uint8_t i = 0; i < prev_count; i++) {
-                    bool still_here = false;
-                    for (uint8_t j = 0; j < room->count; j++) {
-                        if (room->members[j].user_id == prev_members[i].user_id) {
-                            still_here = true;
-                            break;
-                        }
-                    }
-                    if (!still_here && prev_members[i].user_id != state->self_user_id) {
-                        group_media_crypto_remove_peer(h->crypto, prev_members[i].user_id);
-                        if (h->jitter != NULL) {
-                            multi_jitter_remove(h->jitter, prev_members[i].user_id);
-                        }
-                    }
-                }
-                if (group_media_crypto_rotate(h->crypto) == ERR_OK) {
-                    huddle_distribute_keys(state, room);
-                }
-            }
-            huddle_refresh_derived_flags(h);
+        }
+        if (h->is_joined && h->huddle_id == room->huddle_id) {
+            h->thread_id = (room->thread_id != 0) ? room->thread_id : h->thread_id;
+            huddle_refresh_derived_flags(state);
         }
         state->needs_redraw = true;
-        break;
+        return;
     }
-    case NET_EVT_HUDDLE_STATE: {
-        for (uint32_t i = 0; i < APP_MAX_HUDDLE_ROOMS; i++) {
-            AppHuddleRoom *room = &h->rooms[i];
-            if (!room->is_active || room->huddle_id != evt->data.huddle_state.huddle_id) {
-                continue;
-            }
-            if (evt->data.huddle_state.thread_id != 0) {
-                room->thread_id = evt->data.huddle_state.thread_id;
-            }
-            for (uint8_t m = 0; m < room->count; m++) {
-                if (room->members[m].user_id == evt->data.huddle_state.user_id) {
-                    room->members[m].state_flags = evt->data.huddle_state.state_flags;
-                    break;
-                }
-            }
-            if (h->is_joined && h->huddle_id == room->huddle_id) {
-                if (evt->data.huddle_state.thread_id != 0) {
-                    h->thread_id = evt->data.huddle_state.thread_id;
-                }
-                huddle_refresh_derived_flags(h);
-            }
-            state->needs_redraw = true;
-            break;
-        }
-        break;
+}
+
+static void huddle_on_key(AppState *state, const NetEvent *evt) {
+    AppHuddle *h = &state->huddle;
+    const AppHuddleRoom *room = huddle_find_room_by_channel(h, h->channel_id);
+    if (!h->is_joined || h->huddle_id != evt->data.huddle_key.huddle_id || room == NULL) {
+        return;
     }
-    case NET_EVT_HUDDLE_KEY: {
-        if (!h->is_joined || h->huddle_id != evt->data.huddle_key.huddle_id || h->crypto == NULL) {
-            break;
-        }
-        const AppHuddleRoom *room = huddle_find_room_by_channel(h, h->channel_id);
-        if (room == NULL) {
-            break;
-        }
-        for (uint8_t i = 0; i < room->count; i++) {
-            if (room->members[i].user_id == evt->data.huddle_key.sender_id) {
-                (void)group_media_crypto_install_peer_key(h->crypto, evt->data.huddle_key.sender_id,
-                                                          room->members[i].media_pubkey,
-                                                          evt->data.huddle_key.sealed_key);
-                break;
-            }
-        }
-        break;
+    const ProtoHuddleMember *sender = huddle_find_member(room, evt->data.huddle_key.sender_id);
+    if (sender == NULL) {
+        return;
     }
-    default:
-        break;
+    ErrCode err = huddle_media_install_key(h->media, sender->user_id, sender->media_pubkey,
+                                           evt->data.huddle_key.sealed_key);
+    if (err != ERR_OK) {
+        LOG_WARN("huddle key refused: %s", err_str(err));
     }
+}
+
+void app_huddle_on_net_event(AppState *state, const NetEvent *evt) {
+    switch (evt->type) {
+    case NET_EVT_HUDDLE_PARTICIPANTS: huddle_on_participants(state, evt); break;
+    case NET_EVT_HUDDLE_STATE:        huddle_on_state(state, evt); break;
+    case NET_EVT_HUDDLE_KEY:          huddle_on_key(state, evt); break;
+    default:                          break;
+    }
+}
+
+bool app_huddle_on_server_error(AppState *state, ErrCode code) {
+    bool is_refusal = code == ERR_NO_SUCH_CALL || code == ERR_LIMIT_REACHED || code == ERR_FORBIDDEN ||
+                      code == ERR_ARCHIVED || code == ERR_RATE_LIMITED;
+    if (is_refusal && state->huddle.is_joined && state->huddle.relay_udp_port == 0) {
+        app_huddle_leave(state);
+    }
+    return false;
 }
 
 void app_huddle_on_connection_change(AppState *state, bool is_online) {

@@ -8,6 +8,11 @@
 
 #define CALL_TILE_HEIGHT 180.0f
 #define CALL_TILE_WIDTH  280.0f
+#define CALL_SCREEN_MIN_WIDTH 240.0f
+#define CALL_SCREEN_MAX_WIDTH 640.0f
+#define HUDDLE_MAX_TILES 6u
+
+_Static_assert(UI_INK_MAX_POINTS == ANNOTATE_MAX_POINTS, "a drawn stroke must fit one ink stroke");
 
 static void call_pill(StrSlice label, Clay_Color bg, Clay_Color fg) {
     CLAY({
@@ -115,6 +120,124 @@ static void call_video_tile(const AppState *state, const DirUser *user, StrSlice
     }
 }
 
+static UiInkStroke call_ink_from_stroke(const AnnotateStroke *stroke, int64_t now_ms) {
+    uint32_t rgba = stroke->color_rgba;
+    UiInkStroke ink = {.width = (float)stroke->width_px, .point_count = stroke->point_count};
+    ink.color = (Clay_Color){(float)(rgba >> 24u), (float)((rgba >> 16u) & 0xFFu), (float)((rgba >> 8u) & 0xFFu),
+                             (float)(rgba & 0xFFu) * annotate_stroke_alpha(stroke, now_ms)};
+    for (uint32_t i = 0; i < ink.point_count; i++) {
+        ink.points[i] = (SDL_FPoint){(float)stroke->points[i].x / 65535.0f, (float)stroke->points[i].y / 65535.0f};
+    }
+    return ink;
+}
+
+static const UiInkStroke *call_ink_strokes(const AnnotateCanvas *canvas, uint64_t artist_id, uint32_t *out_count,
+                                           Arena *frame) {
+    *out_count = 0;
+    UiInkStroke *strokes = arena_alloc_array(frame, ANNOTATE_MAX_STROKES, sizeof(*strokes), _Alignof(UiInkStroke));
+    if (strokes == NULL) {
+        return NULL;
+    }
+    int64_t now_ms = (int64_t)SDL_GetTicks();
+    for (uint32_t i = 0; i < ANNOTATE_MAX_STROKES; i++) {
+        if (canvas->is_used[i] && canvas->strokes[i].sender_id == artist_id) {
+            strokes[(*out_count)++] = call_ink_from_stroke(&canvas->strokes[i], now_ms);
+        }
+    }
+    return strokes;
+}
+
+typedef struct {
+    const char *id;
+    uint32_t index;
+    SDL_Texture *texture;
+    float aspect;
+    StrSlice label;
+    uint64_t artist_id;
+} CallScreenTile;
+
+static void call_screen_tile(const AppState *state, const CallScreenTile *tile, Arena *frame) {
+    UiCustom *picture = arena_alloc(frame, sizeof(*picture), _Alignof(UiCustom));
+    if (picture == NULL) {
+        return;
+    }
+    *picture = (UiCustom){.kind = UI_CUSTOM_SHARED_SCREEN};
+    picture->data.shared_screen.texture = tile->texture;
+    picture->data.shared_screen.strokes = call_ink_strokes(&state->call.annotations, tile->artist_id,
+                                                           &picture->data.shared_screen.stroke_count, frame);
+    CLAY({
+        .layout = {
+            .sizing = {.width = CLAY_SIZING_GROW(CALL_SCREEN_MIN_WIDTH, CALL_SCREEN_MAX_WIDTH)},
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            .childGap = 4,
+        },
+    }) {
+        CLAY({
+            .id = Clay_GetElementIdWithIndex(clay_str(str_from_cstr(tile->id)), tile->index),
+            .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}},
+            .aspectRatio = {tile->aspect},
+            .custom = {.customData = picture},
+        }) {}
+        CLAY_TEXT(clay_str(tile->label), CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_BOLD,
+            .fontSize = FONT_SIZE_SMALL,
+            .textColor = THEME_TEXT,
+            .wrapMode = CLAY_TEXT_WRAP_NONE,
+        }));
+    }
+}
+
+static float call_aspect(uint32_t width, uint32_t height) {
+    return (width > 0 && height > 0) ? (float)width / (float)height : 16.0f / 9.0f;
+}
+
+static void call_remote_tile(const AppState *state, Arena *frame) {
+    const AppCall *c = &state->call;
+    if (c->snap.has_remote_screen && c->remote_tex != NULL) {
+        CallScreenTile tile = {
+            .id = CALL_BAR_SHARED_SCREEN_ID,
+            .texture = c->remote_tex,
+            .aspect = call_aspect(c->remote_tex_w, c->remote_tex_h),
+            .label = ui_frame_format(frame, "%s's screen", call_peer_name(state)),
+            .artist_id = state->self_user_id,
+        };
+        call_screen_tile(state, &tile, frame);
+        return;
+    }
+    call_video_tile(state, dir_find_user(&state->dir, c->peer_user_id), str_from_cstr(call_peer_name(state)),
+                    c->snap.has_remote_video ? c->remote_tex : NULL,
+                    c->snap.is_remote_speaking || c->peer_is_speaking, c->peer_is_muted, frame);
+}
+
+static void call_local_tile(const AppState *state, Arena *frame) {
+    const AppCall *c = &state->call;
+    if (c->snap.screen_enabled && c->local_tex != NULL) {
+        CallScreenTile tile = {
+            .id = CALL_BAR_OWN_SCREEN_ID,
+            .texture = c->local_tex,
+            .aspect = call_aspect(c->local_tex_w, c->local_tex_h),
+            .label = str_from_cstr("You (Screen)"),
+            .artist_id = c->peer_user_id,
+        };
+        call_screen_tile(state, &tile, frame);
+        return;
+    }
+    call_video_tile(state, dir_find_user(&state->dir, state->self_user_id), str_from_cstr("You"),
+                    c->snap.cam_enabled ? c->local_tex : NULL, c->snap.is_local_speaking, c->snap.is_muted, frame);
+}
+
+static void call_drawing_tools(const AppState *state, Arena *frame) {
+    bool is_on = state->call.is_draw_tool_on;
+    if (app_call_can_draw(state)) {
+        call_action_icon(CALL_BAR_DRAW_ID, UI_ICON_PENCIL, NULL,
+                         is_on ? "Stop drawing" : "Draw on the shared screen", is_on, false, frame);
+    }
+    if (app_call_has_drawings(state)) {
+        call_action_icon(CALL_BAR_CLEAR_DRAWINGS_ID, UI_ICON_CLOSE, "Clear",
+                         "Clear the drawings on the shared screen", false, false, frame);
+    }
+}
+
 static void call_quality_badge(const CallSnapshot *snap, Arena *frame) {
     Clay_Color dot = THEME_TEXT_DIM;
     const char *tier = "Connecting";
@@ -205,8 +328,6 @@ static void call_banner_outgoing(const AppState *state, Arena *frame) {
 static void call_panel_active(const AppState *state, Arena *frame) {
     const AppCall *c = &state->call;
     const CallSnapshot *snap = &c->snap;
-    const DirUser *self = dir_find_user(&state->dir, state->self_user_id);
-    const DirUser *peer = dir_find_user(&state->dir, c->peer_user_id);
 
     uint64_t elapsed_s = (c->connected_at_ms > 0 && SDL_GetTicks() >= c->connected_at_ms)
                              ? (SDL_GetTicks() - c->connected_at_ms) / 1000u
@@ -232,14 +353,8 @@ static void call_panel_active(const AppState *state, Arena *frame) {
                 .childAlignment = {.x = CLAY_ALIGN_X_CENTER},
             },
         }) {
-            SDL_Texture *remote_tex = snap->has_remote_video ? c->remote_tex : NULL;
-            SDL_Texture *local_tex = (snap->cam_enabled || snap->screen_enabled) ? c->local_tex : NULL;
-            bool remote_speaking = snap->is_remote_speaking || c->peer_is_speaking;
-            call_video_tile(state, peer, str_from_cstr(call_peer_name(state)), remote_tex,
-                            remote_speaking, c->peer_is_muted, frame);
-            call_video_tile(state, self,
-                            str_from_cstr(snap->screen_enabled ? "You (Screen)" : "You"),
-                            local_tex, snap->is_local_speaking, snap->is_muted, frame);
+            call_remote_tile(state, frame);
+            call_local_tile(state, frame);
         }
 
         CLAY({
@@ -269,6 +384,7 @@ static void call_panel_active(const AppState *state, Arena *frame) {
             call_quality_badge(snap, frame);
             CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {}
 
+            call_drawing_tools(state, frame);
             call_action_icon(CALL_BAR_MUTE_ID,
                              snap->is_muted ? UI_ICON_MIC_OFF : UI_ICON_MIC,
                              NULL, snap->is_muted ? "Unmute microphone" : "Mute microphone",
@@ -292,6 +408,61 @@ static void call_panel_active(const AppState *state, Arena *frame) {
                              "End", "Hang up call", false, true, frame);
         }
     }
+}
+
+static bool huddle_member_is_sharing(const AppState *state, const ProtoHuddleMember *member) {
+    const AppHuddleVideo *video = app_huddle_video(state, member->user_id);
+    return video != NULL && video->has_video && video->is_screen && video->texture != NULL;
+}
+
+static void huddle_member_tile(const AppState *state, const ProtoHuddleMember *member, uint32_t index, Arena *frame) {
+    const AppHuddle *h = &state->huddle;
+    bool is_self = member->user_id == state->self_user_id;
+    const DirUser *user = dir_find_user(&state->dir, member->user_id);
+    const char *name = (user != NULL) ? dir_user_label(user) : "Member";
+    const AppHuddleVideo *video = app_huddle_video(state, member->user_id);
+    if (huddle_member_is_sharing(state, member)) {
+        CallScreenTile tile = {
+            .id = HUDDLE_BAR_SHARED_SCREEN_ID,
+            .index = index,
+            .texture = video->texture,
+            .aspect = call_aspect(video->width, video->height),
+            .label = is_self ? str_from_cstr("You (Screen)") : ui_frame_format(frame, "%s's screen", name),
+        };
+        call_screen_tile(state, &tile, frame);
+        return;
+    }
+    bool is_speaking = is_self ? h->snap.is_local_speaking : h->active_speaker_id == member->user_id;
+    uint8_t flags = is_self ? h->self_flags : member->state_flags;
+    call_video_tile(state, user, str_from_cstr(is_self ? "You" : name),
+                    (video != NULL && video->has_video) ? video->texture : NULL, is_speaking,
+                    (flags & PROTO_HUDDLE_MUTED) != 0, frame);
+}
+
+static void huddle_member_tiles(const AppState *state, const AppHuddleRoom *room, Arena *frame) {
+    uint8_t count = (room != NULL) ? room->count : 0u;
+    uint8_t shown = 0;
+    for (uint32_t pass = 0; pass < 2u; pass++) {
+        bool wants_screens = pass == 0;
+        for (uint8_t i = 0; i < count && shown < HUDDLE_MAX_TILES; i++) {
+            if (huddle_member_is_sharing(state, &room->members[i]) == wants_screens) {
+                huddle_member_tile(state, &room->members[i], i, frame);
+                shown++;
+            }
+        }
+    }
+    if (count > shown) {
+        call_pill(ui_frame_format(frame, "+%u more", (unsigned)(count - shown)), THEME_INPUT_BG, THEME_TEXT);
+    }
+}
+
+static void huddle_media_status(const AppHuddle *h) {
+    if (h->is_media_running) {
+        return;
+    }
+    call_pill(str_from_cstr(h->has_media_failed ? "No sound: could not reach the media relay" : "Connecting sound..."),
+              h->has_media_failed ? THEME_STATUS_ERROR : THEME_INPUT_BG,
+              h->has_media_failed ? THEME_TEXT_ON_ACCENT : THEME_TEXT_DIM);
 }
 
 static void huddle_panel_active(const AppState *state, Arena *frame) {
@@ -340,21 +511,7 @@ static void huddle_panel_active(const AppState *state, Arena *frame) {
                 .childAlignment = {.x = CLAY_ALIGN_X_CENTER},
             },
         }) {
-            uint8_t count = (room != NULL) ? room->count : 0u;
-            uint8_t shown = (count > 6u) ? 6u : count;
-            for (uint8_t i = 0; i < shown; i++) {
-                const ProtoHuddleMember *m = &room->members[i];
-                const DirUser *u = dir_find_user(&state->dir, m->user_id);
-                const char *uname = (u != NULL) ? dir_user_label(u) : "Member";
-                bool speaking = (m->state_flags & PROTO_HUDDLE_SPEAKING) != 0 ||
-                                (h->active_speaker_id != 0 && h->active_speaker_id == m->user_id);
-                bool muted = (m->state_flags & PROTO_HUDDLE_MUTED) != 0;
-                call_video_tile(state, u, str_from_cstr(uname), NULL, speaking, muted, frame);
-            }
-            if (count > shown) {
-                call_pill(ui_frame_format(frame, "+%u more", (unsigned)(count - shown)),
-                          THEME_INPUT_BG, THEME_TEXT);
-            }
+            huddle_member_tiles(state, room, frame);
         }
 
         if (h->sharing_user_id != 0) {
@@ -369,9 +526,6 @@ static void huddle_panel_active(const AppState *state, Arena *frame) {
                 .cornerRadius = CLAY_CORNER_RADIUS(6),
             }) {
                 call_pill(str_from_cstr("SCREEN SHARE LIVE"), THEME_BUTTON, THEME_TEXT_ON_ACCENT);
-                CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {}
-                call_action_icon(HUDDLE_BAR_CLEAR_ANN_ID, UI_ICON_CLOSE, "Clear annotations",
-                                 "Clear live screen annotations", false, false, frame);
             }
         }
 
@@ -423,6 +577,7 @@ static void huddle_panel_active(const AppState *state, Arena *frame) {
                           .textColor = THEME_STATUS_OK,
                           .wrapMode = CLAY_TEXT_WRAP_NONE,
                       }));
+            huddle_media_status(h);
             CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {}
             bool muted = (h->self_flags & PROTO_HUDDLE_MUTED) != 0;
             bool video = (h->self_flags & PROTO_HUDDLE_VIDEO) != 0;
@@ -460,6 +615,9 @@ static void huddle_panel_active(const AppState *state, Arena *frame) {
 
 void call_bar_layout(const AppState *state, Arena *frame) {
     if (state->huddle.is_joined) {
+        if (state->call.state == CALL_STATE_INCOMING) {
+            call_banner_incoming(state, frame);
+        }
         huddle_panel_active(state, frame);
         return;
     }

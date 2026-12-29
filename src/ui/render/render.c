@@ -1096,6 +1096,14 @@ static void render_icon_checkbox(SDL_Renderer *renderer, SDL_FRect r, bool is_ch
     }
 }
 
+static void render_icon_pencil(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color) {
+    float t = SDL_max(1.3f, r.w * 0.08f);
+    static const SDL_FPoint body[5] = {
+        {0.12f, 0.88f}, {0.18f, 0.64f}, {0.68f, 0.14f}, {0.86f, 0.32f}, {0.36f, 0.82f}
+    };
+    render_polyline(renderer, r, body, 5, true, t, color);
+}
+
 static void render_icon(RenderCtx *ctx, SDL_FRect box, const UiCustom *custom) {
     glyph_atlas_flush(ctx->atlas);
     Clay_Color color = custom->data.icon.color;
@@ -1162,6 +1170,7 @@ static void render_icon(RenderCtx *ctx, SDL_FRect box, const UiCustom *custom) {
     case UI_ICON_COPY:          render_icon_copy(ctx->renderer, box, color); break;
     case UI_ICON_CHECKBOX:      render_icon_checkbox(ctx->renderer, box, false, color); break;
     case UI_ICON_CHECKBOX_CHECKED: render_icon_checkbox(ctx->renderer, box, true, color); break;
+    case UI_ICON_PENCIL:        render_icon_pencil(ctx->renderer, box, color); break;
     }
 }
 
@@ -1196,6 +1205,49 @@ static void render_avatar_crop(const RenderCtx *ctx, SDL_FRect box, const UiCust
     render_crop_band(ctx->renderer, box, box.w / 2.0f - ring, false, custom->data.avatar_crop.ring);
 }
 
+static SDL_FPoint render_ink_normal(const SDL_FPoint *pts, uint32_t count, uint32_t i) {
+    SDL_FPoint from = pts[(i > 0) ? i - 1u : i];
+    SDL_FPoint to = pts[(i + 1u < count) ? i + 1u : i];
+    float dx = to.x - from.x;
+    float dy = to.y - from.y;
+    float len = SDL_sqrtf(dx * dx + dy * dy);
+    return (len > 0.0f) ? (SDL_FPoint){-dy / len, dx / len} : (SDL_FPoint){0.0f, 1.0f};
+}
+
+static void render_ink_stroke(SDL_Renderer *renderer, SDL_FRect box, const UiInkStroke *stroke, float density) {
+    uint32_t count = SDL_min(stroke->point_count, UI_INK_MAX_POINTS);
+    if (count < 2u) {
+        return;
+    }
+    SDL_FPoint px[UI_INK_MAX_POINTS];
+    SDL_Vertex verts[UI_INK_MAX_POINTS * 2u];
+    int indices[(UI_INK_MAX_POINTS - 1u) * 6u];
+    SDL_FColor color = render_fcolor(stroke->color);
+    float half = stroke->width * density * 0.5f;
+    for (uint32_t i = 0; i < count; i++) {
+        px[i] = (SDL_FPoint){box.x + stroke->points[i].x * box.w, box.y + stroke->points[i].y * box.h};
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        SDL_FPoint n = render_ink_normal(px, count, i);
+        verts[i * 2u] = (SDL_Vertex){.position = {px[i].x + n.x * half, px[i].y + n.y * half}, .color = color};
+        verts[i * 2u + 1u] = (SDL_Vertex){.position = {px[i].x - n.x * half, px[i].y - n.y * half}, .color = color};
+    }
+    for (uint32_t i = 0; i + 1u < count; i++) {
+        int base = (int)(i * 2u);
+        const int quad[6] = {base, base + 1, base + 3, base, base + 3, base + 2};
+        SDL_memcpy(&indices[i * 6u], quad, sizeof(quad));
+    }
+    SDL_RenderGeometry(renderer, NULL, verts, (int)(count * 2u), indices, (int)((count - 1u) * 6u));
+}
+
+static void render_shared_screen(const RenderCtx *ctx, SDL_FRect box, const UiCustom *custom) {
+    glyph_atlas_flush(ctx->atlas);
+    SDL_RenderTexture(ctx->renderer, custom->data.shared_screen.texture, NULL, &box);
+    for (uint32_t i = 0; i < custom->data.shared_screen.stroke_count; i++) {
+        render_ink_stroke(ctx->renderer, box, &custom->data.shared_screen.strokes[i], ctx->density);
+    }
+}
+
 static void render_custom(RenderCtx *ctx, const Clay_RenderCommand *cmd) {
     const UiCustom *custom = cmd->renderData.custom.customData;
     if (custom == NULL) {
@@ -1222,6 +1274,9 @@ static void render_custom(RenderCtx *ctx, const Clay_RenderCommand *cmd) {
         break;
     case UI_CUSTOM_AVATAR_CROP:
         render_avatar_crop(ctx, box, custom);
+        break;
+    case UI_CUSTOM_SHARED_SCREEN:
+        render_shared_screen(ctx, box, custom);
         break;
     }
 }

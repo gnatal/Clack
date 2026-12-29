@@ -385,6 +385,14 @@ uint32_t group_media_crypto_epoch(const GroupMediaCrypto *gmc) {
     return (gmc != NULL) ? gmc->tx_epoch : 0u;
 }
 
+ErrCode group_media_crypto_bind(GroupMediaCrypto *gmc, uint64_t huddle_id) {
+    if (gmc == NULL || huddle_id == 0 || gmc->tx_seq != 0) {
+        return ERR_INVALID_ARG;
+    }
+    gmc->huddle_id = huddle_id;
+    return ERR_OK;
+}
+
 ErrCode group_media_crypto_rotate(GroupMediaCrypto *gmc) {
     if (gmc == NULL) {
         return ERR_INVALID_ARG;

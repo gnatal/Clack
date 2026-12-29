@@ -95,6 +95,9 @@ Extracted code comments for `src/media/`, anchored by file and nearby symbol.
 - `float call_dsp_frame_level(const int16_t samples[CALL_AUDIO_FRAME_SAMPLES]);` — Computes smoothed RMS level (0..1) for a raw 20 ms frame (used for remote speaker activity highlight without altering playback audio).
 
 ## `call_engine.c`
+- `static bool annotate_queue_push(AnnotateQueue *q, const AnnotateStroke *stroke) {` — A growing stroke is sent whole each time, so a newer copy replaces the queued one. When the queue is full, new strokes are dropped: a flooding peer costs fixed memory.
+- `static void call_flush_annotations(CallEngine *e, int64_t now_ms) {` — Runs on the call thread, the only one that may seal datagrams (`MediaCrypto` keeps a send counter). The UI only fills the queue.
+- `e->is_remote_screen = (flags & MEDIA_FLAG_SCREEN) != 0;` — The flag is in the authenticated header, so only the peer can set it.
 - `uint32_t pref_mic_id;` — Preferred devices (0 = system default). Guarded by lock.
 - `CallState state;` — Active state (guarded by lock).
 - `MediaCrypto *crypto;` — Crypto & codecs (owned by engine; destroyed on stop).
@@ -124,7 +127,15 @@ Extracted code comments for `src/media/`, anchored by file and nearby symbol.
 - `static void call_add_device(CallDeviceInfo *list, uint32_t *count, uint32_t id, const char *n...` — Device enumeration & hot-plug
 - `CallSnapshot call_engine_snapshot(const CallEngine *e) {` — Telemetry & video frame access
 
+- `static void call_send_huddle(CallEngine *e, uint8_t flags, const uint8_t *plain, size_t len) {` — Huddle media always takes the relay.
+- `HuddleMedia *huddle;` — Borrowed from the app and set only while a huddle runs. The owner must stop the engine before destroying it.
+- `pthread_mutex_t recorder_lock;` — Separate from `lock`, so a slow disk write never blocks the UI. The engine owns the recorder once `call_engine_start_recording` takes it, and closes it on stop.
+- `static void call_record_frame(CallEngine *e, const int16_t heard[CALL_AUDIO_FRAME_SAMPLES]) {` — Records what is heard plus our microphone; nothing of ours while muted.
+- `#define CALL_HUDDLE_RX_BATCH       256u` — Up to 15 senders share one socket.
+
 ## `call_engine.h`
+- `ErrCode call_engine_send_annotation(CallEngine *engine, const AnnotateStroke *stroke);` — Queues one stroke for the peer. `ERR_UNAVAILABLE` outside an active call, `ERR_QUEUE_FULL` when the call thread is behind.
+- `uint32_t call_engine_take_annotations(CallEngine *engine, AnnotateStroke *out, uint32_t cap);` — Moves out the strokes received since the last call. `sender_id` is 0: the caller sets it.
 - `#define CALL_MAX_DEVICES       16u` — Real-time voice & video call engine (Part 6).
 - `#define CALL_MAX_DEVICES       16u` — Security & lifecycle guarantees: Hardware capture devices (microphone and webcam) are ONLY opened while in CALL_STATE_ACTIVE (and webcam only while cam_enabled is true). Ending a call or disabling the camera closes the OS hardware handle immediately. All audio, video, and ping/pong UDP datagrams are end-to-end encrypted with MediaCrypto (X25519 + AEAD XChaCha20-Poly1305 + replay window). When relay_only is enabled, no direct P2P datagrams are ever sent, preventing peer IP address disclosure. Hardware hot-plug events (unplugging mic, speaker, or webcam mid-call) close the dead device cleanly and fall back without crashing.
 - `CALL_STATE_OUTGOING,` — Dialing peer; UDP socket open, mic/cam still closed.
@@ -322,6 +333,14 @@ Extracted code comments for `src/media/`, anchored by file and nearby symbol.
 - `ErrCode ff_open_decoder(const AVStream *stream, int threads, AVCodecContext **out_ctx);` — Opens a whitelisted decoder for one stream. threads: 1 for thumbnails.
 - `uint32_t ff_duration_ms(const AVFormatContext *fmt);` — Container duration in ms (0 when unknown), clamped to a sane range.
 
+## `huddle_media.c`
+- **File overview:** Keys, decoders, sound mixing and last pictures of everyone else in a huddle. No sockets or devices: `CallEngine` feeds it.
+- `struct HuddleMedia {` — `lock` guards the crypto, the published frames and the peer slots. Decoders, reassembly, jitter buffers and scratch buffers belong to the call thread alone.
+- `bool is_leaving;` — The UI thread wipes the key at once but cannot free a decoder that the call thread may be using, so the call thread frees it on its next pass.
+- `if (needs_keyframe && now_ms - m->keyframe_asked_ms >= HUDDLE_KEYFRAME_GAP_MS) {` — Broken frames from one participant must not flood the others with requests.
+- `out->is_keyframe_wanted = true;` — Rate limited too: keyframes are large and anyone in the huddle can ask.
+- `#define HUDDLE_LEVEL_TO_RMS     0.2f` — `call_dsp_frame_level` returns RMS × 5; the active-speaker threshold is in RMS.
+
 ## `player.c`
 - `#define PLAYER_BYTES_PER_SAMPLE 4` — S16 stereo.
 - `#define PLAYER_AUDIO_LOW_MS   100u` — Below this much queued audio, video that blocks the demuxer is decoded and thrown away (frame drop) so the sound keeps going.
@@ -394,11 +413,11 @@ Extracted code comments for `src/media/`, anchored by file and nearby symbol.
 ## `screen_annotate.c`
 - `uint32_t slot = ANNOTATE_MAX_STROKES;` — Replace existing stroke with same (sender_id, stroke_id) if present, otherwise reuse a free slot or evict the oldest stroke.
 - `int64_t fade_start = (ANNOTATE_FADE_MS * 3) / 5;` — Full opacity for the first 60%, linear fade over the last 40%.
-- `if (dx * dx + dy * dy < 160000) {` — ~0.6% movement threshold to avoid point flooding.
+- `if (dx * dx + dy * dy < 160000) {` — ~0.6% movement threshold to avoid point flooding. 64-bit: a jump across the whole screen squares to more than `INT32_MAX`.
 
 ## `screen_annotate.h`
 - `#define ANNOTATE_MAX_POINTS    32u` — Live screen-share drawing & annotation overlay (Part 19).
-- `#define ANNOTATE_MAX_POINTS    32u` — Coordinates are normalized to [0..65535] across the shared screen viewport so annotations align identically across HiDPI and resized viewer windows. Strokes travel inside end-to-end encrypted GroupMediaCrypto datagrams (CALL_MEDIA_ANNOTATE) and fade out automatically after ANNOTATE_FADE_MS.
+- `#define ANNOTATE_MAX_POINTS    32u` — Coordinates are normalized to [0..65535] across the shared screen viewport so annotations align identically across HiDPI and resized viewer windows. Strokes travel inside the 1:1 call's end-to-end encrypted MediaCrypto datagrams (CALL_MEDIA_ANNOTATE) and fade out automatically after ANNOTATE_FADE_MS.
 - `#define ANNOTATE_WIRE_HDR_BYTES 11u` — kind(1)+stroke_id(4)+color(4)+width(1)+count(1)
 - `ANNOTATE_FREEHAND = 1,` — Polyline of 2..ANNOTATE_MAX_POINTS vertices.
 - `ANNOTATE_ARROW    = 2,` — Directed arrow from points[0] to points[1].

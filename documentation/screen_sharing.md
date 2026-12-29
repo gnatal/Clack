@@ -23,10 +23,12 @@ Clack isolates OS-specific screen capture behind a single opaque C11 interface (
    - Leaving a huddle or disconnecting closes `ScreenCapture` and `CallRecorder` immediately.
    - Whenever screen sharing is active, `PROTO_HUDDLE_SCREEN` is broadcast via `PACKET_HUDDLE_STATE` and an unmistakable `SCREEN SHARE LIVE` indicator is displayed.
 2. **Mandatory Recording Disclosure:**
+   - A recording holds the sound of the huddle: every participant plus your own microphone while it is not muted. It has no picture.
    - Starting local `.mkv` recording (`CallRecorder`, `src/media/call_recorder.c`) immediately sets `PROTO_HUDDLE_RECORDING` in `PACKET_HUDDLE_STATE`.
    - Every participant in the huddle sees a high-contrast `RECORDING IN PROGRESS` banner for the entire duration of the recording.
 3. **End-to-End Encrypted Screen Frames & Annotations:**
-   - Captured screen frames are scaled to bounded even dimensions (`<= 1280×720`) before encoding and encrypted with `GroupMediaCrypto` (`MEDIA_FLAG_SCREEN`).
+   - In 1:1 calls, captured screen frames are scaled to 640×360, encoded, and encrypted with `MediaCrypto` (`MEDIA_FLAG_VIDEO | MEDIA_FLAG_SCREEN`).
+   - In huddles, the same frames are encrypted with the sender's group key (`GroupMediaCrypto`) and relayed by the hub to every participant, who sees them as a large "…'s screen" tile. Drawing on a shared screen is only available in 1:1 calls.
    - Live viewer annotations (`src/media/screen_annotate.c`) use normalized `[0..65535]` coordinates, strict bounds checks (`<= 32` points per stroke, `<= 48` active strokes), and travel encrypted under `MEDIA_FLAG_ANNOTATE`.
 4. **Local-Only Background Blur & Live Captions:**
    - Background blur (`src/media/video_blur.c`) runs purely on the local CPU on outgoing I420 camera frames before encryption.
@@ -39,5 +41,18 @@ Clack isolates OS-specific screen capture behind a single opaque C11 interface (
 ## Part 20 Updates: Linux PipeWire Portal & Interactive Annotations
 
 - **Linux PipeWire + XDG Desktop Portal (`src/media/screen_capture_linux.c`):** When built with GIO (`CLACK_HAVE_GIO`), `screen_capture_open()` negotiates a user-consented `org.freedesktop.portal.ScreenCast` session (`CreateSession` -> `SelectSources` -> `OpenPipeWireRemote`) and manages the PipeWire remote file descriptor cleanly on `screen_capture_close()`.
-- **Interactive Remote Screen-Share Annotations (`src/media/screen_annotate.h`):** `annotate_drag_begin`, `annotate_drag_move`, and `annotate_drag_end` convert viewport-normalized pointer drags directly into fading `ANNOTATE_FREEHAND` strokes transmitted over `GroupMediaCrypto`.
+- **Drawing on a shared screen (1:1 calls):** see the next section.
 - **On-Device Captions (`src/media/captions.c`):** `captions_transcribe_wav_file` and `captions_transcribe_pcm_s16` invoke `whisper-cli` strictly via `plat_spawn` with an explicit argv array (never a shell) on bounded local PCM audio.
+
+---
+
+## Drawing on a Shared Screen (1:1 Calls)
+
+While the other person shares their screen, the call bar shows a pencil. Turn it on, then drag on the picture.
+
+- **Who can draw:** the viewer. The sharer sees the strokes on the "You (Screen)" preview in their own call panel. Clack does not draw over the sharer's real desktop.
+- **When it is offered:** only while screen frames arrive. The sender marks them with `MEDIA_FLAG_SCREEN`, which is authenticated by the datagram's AEAD tag, so a camera picture never offers the pencil. A client older than this feature does not set the flag, so its share can be watched but not drawn on.
+- **Live:** the stroke is sent as it grows. Each datagram carries the whole stroke under the same `stroke_id`, so the next one repairs a lost one.
+- **Long strokes:** a stroke holds 32 points. A longer drag continues in a new stroke that starts at the last point.
+- **Fading:** strokes fade out after 5 seconds. **Clear** removes them at once. When the viewer clears, the sharer's copy goes too; when the sharer clears, only their own view changes.
+- **Limits on the receiver:** strokes are decoded with `annotate_decode()`, queued up to `CALL_ANNOTATE_QUEUE` (32) between frames, dropped beyond that, and ignored when this side is not sharing. The author is always the call peer, never a value from the network.

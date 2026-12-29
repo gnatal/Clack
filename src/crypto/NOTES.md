@@ -277,6 +277,7 @@ Extracted code comments for `src/crypto/`, anchored by file and nearby symbol.
 - `#define GROUP_MEDIA_HEADER_BYTES     30u` — magic(1)+flags(1)+huddle_id(8)+sender_id(8)+epoch(4)+seq(8)
 - `#define GROUP_MEDIA_SEALED_KEY_BYTES 92u` — nonce(24) + plain(52) + mac(16)
 - `ErrCode group_media_crypto_create(uint64_t huddle_id, uint64_t self_user_id,` — Allocates a fresh ephemeral X25519 keypair + initial sender key (epoch 1) in guarded libsodium memory.
+- `ErrCode group_media_crypto_bind(GroupMediaCrypto *gmc, uint64_t huddle_id);` — Moves a new context from a temporary id to the one the hub assigned, keeping the keypair whose public key was already published. Refused once a datagram was sealed: the id is part of every nonce.
 - `ErrCode group_media_crypto_rotate(GroupMediaCrypto *gmc);` — Generates a fresh random sender key, bumps tx_epoch, and resets tx_seq. Must be called whenever a participant joins or leaves the huddle.
 - `ErrCode group_media_crypto_seal_key(const GroupMediaCrypto *gmc,` — Seals our current (tx_epoch, tx_key) for one peer using authenticated X25519.
 - `ErrCode group_media_crypto_install_peer_key(GroupMediaCrypto *gmc, uint64_t sender_id,` — Opens and installs a peer's sender media key for `sender_id`. Rejects stale/downgraded epochs (< currently installed epoch for that peer).

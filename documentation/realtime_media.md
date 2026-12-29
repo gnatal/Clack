@@ -10,6 +10,7 @@ Implementation:
 * Signaling & Jitter: `src/net/protocol.h/.c`, `src/net/call_wire.h`, `src/net/jitter.h/.c`
 * Hub Signaling & UDP Relay: `server/features/calls/` (`hub_call.c`, `hub_huddle.c`, `hub_udp_relay.c`), `server/hub/hub_loop.c`
 * DSP, Video & Call Engine: `src/media/call_dsp.h/.c`, `src/media/call_video.h/.c`, `src/media/call_engine.h/.c`
+* Huddles: `src/media/huddle_media.h/.c`, `src/ui/app/calls/app_huddle.c`, `src/ui/app/calls/app_huddle_media.c`
 * UI & Controls: `src/ui/app/calls/app_call.c`, `src/ui/components/panels/call_bar.h/.c`, `src/ui/components/dialogs/modals.c`
 
 ---
@@ -158,6 +159,9 @@ requests) are mandatorily encrypted using `libsodium` primitives only:
 * **Fast Loss Recovery:** If a newer frame arrives while the previous frame is
   incomplete (or a decode fails), the receiver sends an encrypted
   `CALL_MEDIA_KEYFRAME_REQ`, forcing an immediate VP8 I-frame on the sender.
+* **Screen or camera:** Screen frames carry `MEDIA_FLAG_SCREEN` next to `MEDIA_FLAG_VIDEO`,
+  so the viewer knows when to offer drawing (see
+  [`screen_sharing.md`](screen_sharing.md#drawing-on-a-shared-screen-11-calls)).
 * **Safety Caps:** Decoded video dimensions are strictly bounded to 1280×720
   before buffer conversion.
 
@@ -177,3 +181,17 @@ requests) are mandatorily encrypted using `libsodium` primitives only:
   `SDL_EVENT_CAMERA_DEVICE_REMOVED` close the unplugged handle under lock,
   notify the user via the status bar, and fall back to the system default audio
   device (or audio-only mode for a disconnected webcam) without segfaulting.
+
+---
+
+## Huddle Media
+
+A huddle uses the same `CallEngine` as a 1:1 call, started with `call_engine_start_huddle()`. The differences:
+
+- **Relay only:** all media goes through the hub's UDP relay. There is no direct path, so participants never learn each other's IP address. The engine starts when the hub sends this client its relay port and token.
+- **Keys:** `HuddleMedia` seals with one sender key and opens with one key per participant (`GroupMediaCrypto`, [protocol_v17.md](protocol_v17.md)). The person who starts a huddle does not know its id yet, so the keypair is made first and tied to the id with `group_media_crypto_bind()` when the hub answers. The keypair must not change at that point: its public key was already sent.
+- **Sound:** each participant has a jitter buffer and an Opus decoder. Every 20 ms one frame from each is added up, clipped to 16 bits and played. The loudest recent participant is the active speaker.
+- **Video:** each participant has a VP8 decoder and a last frame. `MEDIA_FLAG_SCREEN` tells a shared screen from a camera. A picture with no new frame for 3 seconds is hidden.
+- **Keyframes:** a receiver asks for one after a lost or undecodable frame, and a sender answers, each at most once per 500 ms. A sender also makes one when membership changes.
+- **One conversation at a time:** joining a huddle ends a 1:1 call, and starting or accepting a call leaves the huddle. An incoming call still rings during a huddle.
+- **If the relay cannot be reached:** the huddle panel says that there is no sound.

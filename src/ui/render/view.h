@@ -37,6 +37,7 @@ FeedLayoutInfo ui_feed_layout_info(const AppState *state, Arena *frame);
 
 float ui_avatar_crop_box_side(void);
 float ui_avatar_zoom_fraction_at(float x);
+bool ui_call_screen_point(float x, float y, float *out_norm_x, float *out_norm_y);
 
 SidebarChannelInfo *ui_sidebar_channel_infos(const AppState *state, Arena *frame);
 bool ui_sidebar_is_over_row(uint32_t dir_index);

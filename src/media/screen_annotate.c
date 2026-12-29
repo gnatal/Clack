@@ -232,8 +232,8 @@ bool annotate_drag_move(AnnotateDrag *drag, AnnotateCanvas *canvas, float norm_x
     uint16_t nx = ann_clamp_norm(norm_x);
     uint16_t ny = ann_clamp_norm(norm_y);
     AnnotatePoint prev = drag->active.points[drag->active.point_count - 1u];
-    int32_t dx = (int32_t)nx - (int32_t)prev.x;
-    int32_t dy = (int32_t)ny - (int32_t)prev.y;
+    int64_t dx = (int64_t)nx - (int64_t)prev.x;
+    int64_t dy = (int64_t)ny - (int64_t)prev.y;
     if (dx * dx + dy * dy < 160000) {
         return false;
     }

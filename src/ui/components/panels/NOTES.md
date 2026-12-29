@@ -8,7 +8,10 @@ Side panels and bars shown next to or above the feed.
 - `CLAY({` — Status & unmistakable hardware indicators + bare icon controls bar.
 - `if (h->any_recording) {` — Mandatory recording banner whenever any participant is recording.
 - `CLAY({` — Participant tiles grid.
-- `if (h->sharing_user_id != 0) {` — Screen share indicator + live annotation clear icon.
+- `static void huddle_member_tiles(const AppState *state, const AppHuddleRoom *room, Arena *frame) {` — Shared screens come first, so a sharer is never hidden behind "+N more".
+- `if (state->call.state == CALL_STATE_INCOMING) {` — A call can ring during a huddle and must stay answerable.
+- `if (h->sharing_user_id != 0) {` — Screen share indicator.
+- `static void call_screen_tile(const AppState *state, const CallScreenTile *tile, Arena *frame) {` — A shared screen keeps its own shape and is larger than a camera tile, so there is room to draw. The picture and its strokes are one custom element: when Clay narrows the picture to keep its shape, a separate layer would keep the old width and the strokes would drift.
 - `if (h->captions.enabled) {` — On-device live captions rolling bar (opt-in, zero cloud).
 - `CLAY({` — Huddle status + bare icon controls bar.
 

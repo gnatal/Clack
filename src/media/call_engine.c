@@ -30,6 +30,7 @@
 #define CALL_REMOTE_VIDEO_STALE_MS 3000ll
 #define CALL_REMOTE_SPEAK_HANGOVER 10u
 #define CALL_UDP_RX_BATCH          64u
+#define CALL_HUDDLE_RX_BATCH       256u
 
 typedef struct {
     uint8_t *i420;
@@ -38,6 +39,11 @@ typedef struct {
     uint32_t generation;
     int64_t updated_ms;
 } VideoBuf;
+
+typedef struct {
+    AnnotateStroke items[CALL_ANNOTATE_QUEUE];
+    uint32_t count;
+} AnnotateQueue;
 
 struct CallEngine {
     CallWakeFn wake_fn;
@@ -69,6 +75,11 @@ struct CallEngine {
     PlatUdpSocket udp;
 
     MediaCrypto *crypto;
+    HuddleMedia *huddle;
+    pthread_mutex_t recorder_lock;
+    CallRecorder *recorder;
+    int16_t mic_frame[CALL_AUDIO_FRAME_SAMPLES];
+    bool has_mic_frame;
     OpusEncoder *opus_enc;
     OpusDecoder *opus_dec;
     CallVideoEnc *vid_enc;
@@ -91,6 +102,9 @@ struct CallEngine {
 
     VideoBuf local_video;
     VideoBuf remote_video;
+    bool is_remote_screen;
+    AnnotateQueue annotate_out;
+    AnnotateQueue annotate_in;
 
     bool is_local_speaking;
     bool is_remote_speaking;
@@ -193,7 +207,24 @@ static void call_send_relay_keepalive(CallEngine *e) {
     (void)ignored;
 }
 
+static void call_send_huddle(CallEngine *e, uint8_t flags, const uint8_t *plain, size_t len) {
+    uint8_t wire[CALL_UDP_MAX_DATAGRAM];
+    size_t sealed_len = 0;
+    if (e->udp.fd < 0 || huddle_media_seal(e->huddle, flags, bytes_make(plain, len), &wire[CALL_UDP_RELAY_HDR_BYTES],
+                                           sizeof(wire) - CALL_UDP_RELAY_HDR_BYTES, &sealed_len) != ERR_OK) {
+        return;
+    }
+    wire[0] = CALL_UDP_RELAY_MAGIC;
+    memcpy(&wire[1], e->relay_token, PROTO_RELAY_TOKEN_BYTES);
+    ssize_t ignored = plat_udp_send(e->udp.fd, wire, CALL_UDP_RELAY_HDR_BYTES + sealed_len, &e->relay_addr);
+    (void)ignored;
+}
+
 static void call_send_encrypted(CallEngine *e, uint8_t flags, const uint8_t *plain, size_t len) {
+    if (e->huddle != NULL) {
+        call_send_huddle(e, flags, plain, len);
+        return;
+    }
     if (e->udp.fd < 0 || e->crypto == NULL) {
         return;
     }
@@ -347,6 +378,7 @@ static void call_handle_audio_capture(CallEngine *e, int64_t now_ms) {
     int16_t pcm[CALL_AUDIO_FRAME_SAMPLES];
     bool have_frame = false;
     bool is_muted = false;
+    e->has_mic_frame = false;
     pthread_mutex_lock(&e->lock);
     is_muted = e->is_muted;
     if (e->mic_stream != NULL) {
@@ -376,6 +408,8 @@ static void call_handle_audio_capture(CallEngine *e, int64_t now_ms) {
         return;
     }
     call_dsp_process_mic(&e->dsp, pcm);
+    memcpy(e->mic_frame, pcm, sizeof(e->mic_frame));
+    e->has_mic_frame = true;
     pthread_mutex_lock(&e->lock);
     e->is_local_speaking = e->dsp.is_speaking;
     e->local_level = e->dsp.speech_level;
@@ -396,14 +430,13 @@ static void call_handle_audio_capture(CallEngine *e, int64_t now_ms) {
     call_send_encrypted(e, 0u, plain, CALL_MEDIA_AUDIO_HDR_BYTES + (size_t)encoded);
 }
 
-static void call_handle_audio_playout(CallEngine *e) {
+static bool call_next_peer_frame(CallEngine *e, int16_t pcm[CALL_AUDIO_FRAME_SAMPLES], float *out_level) {
     if (e->opus_dec == NULL) {
-        return;
+        return false;
     }
     uint8_t opus_pkt[JITTER_MAX_PACKET_BYTES];
     size_t opus_len = 0;
     JitterPopResult res = jitter_pop(&e->jitter, opus_pkt, sizeof(opus_pkt), &opus_len);
-    int16_t pcm[CALL_AUDIO_FRAME_SAMPLES];
     int decoded = 0;
     if (res == JITTER_POP_FRAME) {
         decoded = opus_decode(e->opus_dec, opus_pkt, (opus_int32)opus_len, pcm,
@@ -411,14 +444,42 @@ static void call_handle_audio_playout(CallEngine *e) {
     } else if (res == JITTER_POP_PLC) {
         decoded = opus_decode(e->opus_dec, NULL, 0, pcm, (int)CALL_AUDIO_FRAME_SAMPLES, 0);
     } else {
-        memset(pcm, 0, sizeof(pcm));
+        memset(pcm, 0, sizeof(int16_t) * CALL_AUDIO_FRAME_SAMPLES);
         decoded = (int)CALL_AUDIO_FRAME_SAMPLES;
     }
     if (decoded != (int)CALL_AUDIO_FRAME_SAMPLES) {
+        return false;
+    }
+    *out_level = (res == JITTER_POP_EMPTY) ? 0.0f : call_dsp_frame_level(pcm);
+    return true;
+}
+
+static void call_record_frame(CallEngine *e, const int16_t heard[CALL_AUDIO_FRAME_SAMPLES]) {
+    pthread_mutex_lock(&e->recorder_lock);
+    if (e->recorder != NULL) {
+        int16_t mixed[CALL_AUDIO_FRAME_SAMPLES];
+        for (uint32_t i = 0; i < CALL_AUDIO_FRAME_SAMPLES; i++) {
+            int32_t v = (int32_t)heard[i] + (e->has_mic_frame ? e->mic_frame[i] : 0);
+            mixed[i] = (int16_t)SDL_clamp(v, INT16_MIN, INT16_MAX);
+        }
+        (void)call_recorder_write_audio(e->recorder, mixed, CALL_AUDIO_FRAME_SAMPLES);
+    }
+    pthread_mutex_unlock(&e->recorder_lock);
+}
+
+static void call_handle_audio_playout(CallEngine *e, int64_t now_ms) {
+    int16_t pcm[CALL_AUDIO_FRAME_SAMPLES];
+    float lvl = 0.0f;
+    if (e->huddle != NULL) {
+        if (huddle_media_mix(e->huddle, now_ms, pcm)) {
+            call_notify_ui(e);
+        }
+        lvl = call_dsp_frame_level(pcm);
+    } else if (!call_next_peer_frame(e, pcm, &lvl)) {
         return;
     }
     call_dsp_feed_speaker(&e->dsp, pcm);
-    float lvl = (res == JITTER_POP_EMPTY) ? 0.0f : call_dsp_frame_level(pcm);
+    call_record_frame(e, pcm);
 
     pthread_mutex_lock(&e->lock);
     if (e->speaker_stream != NULL) {
@@ -462,12 +523,13 @@ static void call_publish_video(CallEngine *e, VideoBuf *buf, const uint8_t *i420
 }
 
 static void call_send_video_packet(CallEngine *e, const uint8_t *vp8, size_t len,
-                                   uint32_t w, uint32_t h, bool is_kf, int64_t now_ms) {
+                                   uint32_t w, uint32_t h, bool is_kf, bool is_screen, int64_t now_ms) {
     uint16_t frag_count = (uint16_t)((len + CALL_VIDEO_FRAG_MAX_BYTES - 1u) /
                                      CALL_VIDEO_FRAG_MAX_BYTES);
     if (frag_count == 0 || frag_count > CALL_VIDEO_MAX_FRAGS) {
         return;
     }
+    uint8_t flags = is_screen ? (uint8_t)(MEDIA_FLAG_VIDEO | MEDIA_FLAG_SCREEN) : (uint8_t)MEDIA_FLAG_VIDEO;
     uint32_t frame_id = ++e->video_frame_id;
     uint32_t ts = (uint32_t)(now_ms - e->start_ms);
     uint8_t plain[CALL_MEDIA_VIDEO_HDR_BYTES + CALL_VIDEO_FRAG_MAX_BYTES];
@@ -486,7 +548,7 @@ static void call_send_video_packet(CallEngine *e, const uint8_t *vp8, size_t len
         be_put_u16(&plain[15], (uint16_t)h);
         plain[17] = is_kf ? 1u : 0u;
         memcpy(&plain[CALL_MEDIA_VIDEO_HDR_BYTES], &vp8[off], chunk);
-        call_send_encrypted(e, MEDIA_FLAG_VIDEO, plain, CALL_MEDIA_VIDEO_HDR_BYTES + chunk);
+        call_send_encrypted(e, flags, plain, CALL_MEDIA_VIDEO_HDR_BYTES + chunk);
     }
 }
 
@@ -583,7 +645,7 @@ static void call_handle_video_capture(CallEngine *e, int64_t now_ms) {
                                      &encoded_len, &is_kf);
     if (err == ERR_OK && encoded_len > 0) {
         call_send_video_packet(e, e->vid_scratch_pkt, encoded_len, CALL_VIDEO_ENC_W,
-                               CALL_VIDEO_ENC_H, is_kf, now_ms);
+                               CALL_VIDEO_ENC_H, is_kf, do_screen, now_ms);
     }
 }
 
@@ -605,7 +667,55 @@ static void call_send_ping(CallEngine *e, int64_t now_ms) {
     call_send_encrypted(e, MEDIA_FLAG_CONTROL, plain, sizeof(plain));
 }
 
-static void call_dispatch_plain(CallEngine *e, const uint8_t *plain, size_t len, int64_t now_ms) {
+static bool annotate_queue_push(AnnotateQueue *q, const AnnotateStroke *stroke) {
+    if (q->count > 0) {
+        AnnotateStroke *last = &q->items[q->count - 1u];
+        if (last->stroke_id == stroke->stroke_id && last->kind == stroke->kind) {
+            *last = *stroke;
+            return true;
+        }
+    }
+    if (q->count >= CALL_ANNOTATE_QUEUE) {
+        return false;
+    }
+    q->items[q->count++] = *stroke;
+    return true;
+}
+
+static void call_flush_annotations(CallEngine *e, int64_t now_ms) {
+    AnnotateQueue pending;
+    pthread_mutex_lock(&e->lock);
+    pending.count = e->annotate_out.count;
+    memcpy(pending.items, e->annotate_out.items, sizeof(pending.items[0]) * pending.count);
+    e->annotate_out.count = 0;
+    pthread_mutex_unlock(&e->lock);
+
+    uint8_t plain[CALL_MEDIA_HDR_BYTES + ANNOTATE_WIRE_MAX_BYTES];
+    plain[0] = (uint8_t)CALL_MEDIA_ANNOTATE;
+    be_put_u32(&plain[1], (uint32_t)(now_ms - e->start_ms));
+    for (uint32_t i = 0; i < pending.count; i++) {
+        size_t wire_len = 0;
+        if (annotate_encode(&pending.items[i], &plain[CALL_MEDIA_HDR_BYTES], ANNOTATE_WIRE_MAX_BYTES,
+                            &wire_len) == ERR_OK) {
+            call_send_encrypted(e, MEDIA_FLAG_ANNOTATE, plain, CALL_MEDIA_HDR_BYTES + wire_len);
+        }
+    }
+}
+
+static void call_receive_annotation(CallEngine *e, ByteSlice wire, int64_t now_ms) {
+    AnnotateStroke stroke;
+    if (annotate_decode(wire, 0u, now_ms, &stroke) != ERR_OK) {
+        return;
+    }
+    pthread_mutex_lock(&e->lock);
+    bool is_queued = annotate_queue_push(&e->annotate_in, &stroke);
+    pthread_mutex_unlock(&e->lock);
+    if (is_queued) {
+        call_notify_ui(e);
+    }
+}
+
+static void call_dispatch_plain(CallEngine *e, uint8_t flags, const uint8_t *plain, size_t len, int64_t now_ms) {
     if (len < CALL_MEDIA_HDR_BYTES) {
         return;
     }
@@ -642,6 +752,9 @@ static void call_dispatch_plain(CallEngine *e, const uint8_t *plain, size_t len,
             if (call_video_dec_decode(e->vid_dec, e->vid_scratch_pkt, full_len,
                                       e->vid_scratch_i420, CALL_I420_MAX_BYTES,
                                       &out_w, &out_h) == ERR_OK && out_w > 0 && out_h > 0) {
+                pthread_mutex_lock(&e->lock);
+                e->is_remote_screen = (flags & MEDIA_FLAG_SCREEN) != 0;
+                pthread_mutex_unlock(&e->lock);
                 call_publish_video(e, &e->remote_video, e->vid_scratch_i420, out_w, out_h, now_ms);
             } else {
                 call_send_keyframe_req(e, now_ms);
@@ -671,10 +784,44 @@ static void call_dispatch_plain(CallEngine *e, const uint8_t *plain, size_t len,
         }
         return;
     }
+    if (kind == (uint8_t)CALL_MEDIA_ANNOTATE) {
+        call_receive_annotation(e, bytes_make(&plain[CALL_MEDIA_HDR_BYTES], len - CALL_MEDIA_HDR_BYTES), now_ms);
+        return;
+    }
     if (kind == (uint8_t)CALL_MEDIA_KEYFRAME_REQ) {
         pthread_mutex_lock(&e->lock);
         e->want_keyframe = true;
         pthread_mutex_unlock(&e->lock);
+    }
+}
+
+static void call_drain_huddle_udp(CallEngine *e, int64_t now_ms) {
+    uint8_t wire[CALL_UDP_MAX_DATAGRAM];
+    for (uint32_t i = 0; i < CALL_HUDDLE_RX_BATCH; i++) {
+        PlatUdpAddr from = {0};
+        ssize_t n = plat_udp_recv(e->udp.fd, wire, sizeof(wire), &from);
+        if (n <= 0) {
+            return;
+        }
+        size_t len = (size_t)n;
+        if (len <= CALL_UDP_RELAY_HDR_BYTES || wire[0] != CALL_UDP_RELAY_MAGIC ||
+            !crypto_bytes_equal(&wire[1], e->relay_token, PROTO_RELAY_TOKEN_BYTES)) {
+            continue;
+        }
+        HuddleReceived got;
+        ByteSlice sealed = bytes_make(&wire[CALL_UDP_RELAY_HDR_BYTES], len - CALL_UDP_RELAY_HDR_BYTES);
+        if (huddle_media_receive(e->huddle, sealed, now_ms, &got) != ERR_OK) {
+            continue;
+        }
+        if (got.should_ask_keyframe) {
+            call_send_keyframe_req(e, now_ms);
+        }
+        if (got.is_keyframe_wanted) {
+            call_engine_force_keyframe(e);
+        }
+        if (got.has_new_frame) {
+            call_notify_ui(e);
+        }
     }
 }
 
@@ -703,7 +850,8 @@ static void call_drain_udp(CallEngine *e, int64_t now_ms) {
             was_relayed = true;
         }
         size_t plain_len = 0;
-        if (media_crypto_open(e->crypto, bytes_make(media, media_len), NULL, NULL,
+        uint8_t flags = 0;
+        if (media_crypto_open(e->crypto, bytes_make(media, media_len), &flags, NULL,
                               plain, sizeof(plain), &plain_len) != ERR_OK) {
             continue;
         }
@@ -715,7 +863,7 @@ static void call_drain_udp(CallEngine *e, int64_t now_ms) {
             e->using_relay = false;
             pthread_mutex_unlock(&e->lock);
         }
-        call_dispatch_plain(e, plain, plain_len, now_ms);
+        call_dispatch_plain(e, flags, plain, plain_len, now_ms);
     }
 }
 
@@ -757,7 +905,12 @@ static void *call_thread_main(void *arg) {
             SDL_Delay(CALL_POLL_MS);
         }
         int64_t now = link_now_ms();
-        call_drain_udp(e, now);
+        if (e->huddle != NULL) {
+            call_drain_huddle_udp(e, now);
+        } else {
+            call_drain_udp(e, now);
+        }
+        call_flush_annotations(e, now);
 
         if (!e->relay_only && !e->using_relay && e->has_relay_addr &&
             e->last_direct_rx_ms == 0 && (now - e->start_ms) >= CALL_P2P_FALLBACK_MS) {
@@ -771,7 +924,7 @@ static void *call_thread_main(void *arg) {
             e->last_keepalive_ms = now;
             call_send_relay_keepalive(e);
         }
-        if (now - e->last_ping_ms >= CALL_PING_INTERVAL_MS) {
+        if (e->huddle == NULL && now - e->last_ping_ms >= CALL_PING_INTERVAL_MS) {
             e->last_ping_ms = now;
             call_send_ping(e, now);
         }
@@ -779,7 +932,7 @@ static void *call_thread_main(void *arg) {
              ticks++) {
             e->last_audio_tick_ms += (int64_t)CALL_AUDIO_FRAME_MS;
             call_handle_audio_capture(e, now);
-            call_handle_audio_playout(e);
+            call_handle_audio_playout(e, now);
         }
         if (now - e->last_video_tick_ms >= CALL_VIDEO_INTERVAL_MS) {
             e->last_video_tick_ms = now;
@@ -798,6 +951,11 @@ ErrCode call_engine_create(CallWakeFn wake_fn, void *wake_userdata, CallEngine *
         return ERR_OUT_OF_MEMORY;
     }
     if (pthread_mutex_init(&e->lock, NULL) != 0) {
+        free(e);
+        return ERR_THREAD;
+    }
+    if (pthread_mutex_init(&e->recorder_lock, NULL) != 0) {
+        pthread_mutex_destroy(&e->lock);
         free(e);
         return ERR_THREAD;
     }
@@ -828,7 +986,10 @@ void call_engine_stop(CallEngine *e) {
         pthread_join(e->thread, NULL);
         e->has_thread = false;
     }
+    call_engine_stop_recording(e);
     pthread_mutex_lock(&e->lock);
+    e->huddle = NULL;
+    e->has_mic_frame = false;
     call_close_camera_locked(e);
     call_close_mic_locked(e);
     call_close_speaker_locked(e);
@@ -869,6 +1030,9 @@ void call_engine_stop(CallEngine *e) {
     e->remote_video.width = 0;
     e->remote_video.height = 0;
     e->remote_video.updated_ms = 0;
+    e->is_remote_screen = false;
+    e->annotate_out.count = 0;
+    e->annotate_in.count = 0;
     e->want_reopen_mic = false;
     e->want_reopen_speaker = false;
     screen_capture_close(&e->screen_cap);
@@ -888,6 +1052,7 @@ void call_engine_destroy(CallEngine **engine) {
     bigbuf_free(e->vid_scratch_i420);
     bigbuf_free(e->vid_scratch_pkt);
     bigbuf_free(e->blur_scratch);
+    pthread_mutex_destroy(&e->recorder_lock);
     pthread_mutex_destroy(&e->lock);
     free(e);
     *engine = NULL;
@@ -1004,6 +1169,79 @@ ErrCode call_engine_start_active(CallEngine *e, const CallActiveParams *params) 
     e->has_thread = true;
     pthread_mutex_unlock(&e->lock);
     return ERR_OK;
+}
+
+static ErrCode call_start_huddle_locked(CallEngine *e, const CallHuddleParams *params) {
+    ErrCode err = call_open_udp_locked(e);
+    if (err != ERR_OK) {
+        return err;
+    }
+    if (!call_resolve_relay(e, params->hub_host, params->relay_udp_port, &e->relay_addr)) {
+        return ERR_NET;
+    }
+    err = call_init_codecs_locked(e);
+    if (err != ERR_OK) {
+        return err;
+    }
+    memcpy(e->relay_token, params->relay_token, PROTO_RELAY_TOKEN_BYTES);
+    e->huddle = params->media;
+    e->has_relay_addr = true;
+    e->using_relay = true;
+    e->is_muted = params->is_muted;
+    e->audio_seq = 0;
+    e->video_frame_id = 0;
+    e->state = CALL_STATE_ACTIVE;
+    call_open_mic_locked(e);
+    call_open_speaker_locked(e);
+    atomic_store(&e->should_stop, false);
+    if (pthread_create(&e->thread, NULL, call_thread_main, e) != 0) {
+        return ERR_THREAD;
+    }
+    e->has_thread = true;
+    return ERR_OK;
+}
+
+ErrCode call_engine_start_huddle(CallEngine *e, const CallHuddleParams *params) {
+    if (e == NULL || params == NULL || params->media == NULL || params->relay_udp_port == 0) {
+        return ERR_INVALID_ARG;
+    }
+    call_engine_stop(e);
+    pthread_mutex_lock(&e->lock);
+    ErrCode err = call_start_huddle_locked(e, params);
+    pthread_mutex_unlock(&e->lock);
+    if (err != ERR_OK) {
+        call_engine_stop(e);
+    }
+    return err;
+}
+
+void call_engine_force_keyframe(CallEngine *e) {
+    if (e == NULL) {
+        return;
+    }
+    pthread_mutex_lock(&e->lock);
+    e->want_keyframe = true;
+    pthread_mutex_unlock(&e->lock);
+}
+
+void call_engine_start_recording(CallEngine *e, CallRecorder **recorder) {
+    if (e == NULL || recorder == NULL) {
+        return;
+    }
+    call_engine_stop_recording(e);
+    pthread_mutex_lock(&e->recorder_lock);
+    e->recorder = *recorder;
+    *recorder = NULL;
+    pthread_mutex_unlock(&e->recorder_lock);
+}
+
+void call_engine_stop_recording(CallEngine *e) {
+    if (e == NULL) {
+        return;
+    }
+    pthread_mutex_lock(&e->recorder_lock);
+    call_recorder_close(&e->recorder);
+    pthread_mutex_unlock(&e->recorder_lock);
 }
 
 void call_engine_set_muted(CallEngine *e, bool is_muted) {
@@ -1230,6 +1468,33 @@ void call_engine_on_camera_permission(CallEngine *e, bool approved) {
     call_notify_ui(e);
 }
 
+ErrCode call_engine_send_annotation(CallEngine *e, const AnnotateStroke *stroke) {
+    if (e == NULL || stroke == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    ErrCode err = ERR_UNAVAILABLE;
+    pthread_mutex_lock(&e->lock);
+    if (e->state == CALL_STATE_ACTIVE) {
+        err = annotate_queue_push(&e->annotate_out, stroke) ? ERR_OK : ERR_QUEUE_FULL;
+    }
+    pthread_mutex_unlock(&e->lock);
+    return err;
+}
+
+uint32_t call_engine_take_annotations(CallEngine *e, AnnotateStroke *out, uint32_t cap) {
+    if (e == NULL || out == NULL) {
+        return 0;
+    }
+    pthread_mutex_lock(&e->lock);
+    AnnotateQueue *q = &e->annotate_in;
+    uint32_t taken = (q->count < cap) ? q->count : cap;
+    memcpy(out, q->items, sizeof(out[0]) * taken);
+    q->count -= taken;
+    memmove(q->items, &q->items[taken], sizeof(q->items[0]) * q->count);
+    pthread_mutex_unlock(&e->lock);
+    return taken;
+}
+
 CallSnapshot call_engine_snapshot(const CallEngine *e) {
     CallSnapshot snap = {0};
     if (e == NULL) {
@@ -1258,6 +1523,7 @@ CallSnapshot call_engine_snapshot(const CallEngine *e) {
     memcpy(snap.safety_code, e->safety_code, sizeof(snap.safety_code));
     snap.has_remote_video = e->remote_video.width > 0 &&
                             (now - e->remote_video.updated_ms) < CALL_REMOTE_VIDEO_STALE_MS;
+    snap.has_remote_screen = snap.has_remote_video && e->is_remote_screen;
     pthread_mutex_unlock(&mut->lock);
     return snap;
 }

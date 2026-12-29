@@ -25,6 +25,7 @@ typedef enum {
     UI_CUSTOM_GLYPH,
     UI_CUSTOM_ICON,
     UI_CUSTOM_AVATAR_CROP,
+    UI_CUSTOM_SHARED_SCREEN,
 } UiCustomKind;
 
 typedef enum {
@@ -74,7 +75,17 @@ typedef enum {
     UI_ICON_COPY,
     UI_ICON_CHECKBOX,
     UI_ICON_CHECKBOX_CHECKED,
+    UI_ICON_PENCIL,
 } UiIconKind;
+
+#define UI_INK_MAX_POINTS 32u
+
+typedef struct {
+    Clay_Color color;
+    float width;
+    uint32_t point_count;
+    SDL_FPoint points[UI_INK_MAX_POINTS];
+} UiInkStroke;
 
 typedef struct {
     UiCustomKind kind;
@@ -114,6 +125,11 @@ typedef struct {
             Clay_Color scrim;
             Clay_Color ring;
         } avatar_crop;
+        struct {
+            SDL_Texture *texture;
+            const UiInkStroke *strokes;
+            uint32_t stroke_count;
+        } shared_screen;
     } data;
 } UiCustom;
 

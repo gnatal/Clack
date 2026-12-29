@@ -169,8 +169,21 @@ static void test_local_call_recorder(void) {
     (void)plat_unlink(path);
 }
 
+static void test_drag_across_the_whole_screen(void) {
+    AnnotateCanvas canvas;
+    AnnotateDrag drag;
+    AnnotateStroke stroke;
+    annotate_canvas_init(&canvas);
+    annotate_drag_begin(&drag, &canvas, 1u, 0u, 3u, 0.0f, 0.0f, 1000);
+    CHECK(annotate_drag_move(&drag, &canvas, 1.0f, 1.0f, 1010));
+    CHECK(annotate_drag_move(&drag, &canvas, 0.0f, 1.0f, 1020));
+    CHECK(annotate_drag_end(&drag, &canvas, 1030, &stroke));
+    CHECK(stroke.point_count == 3u && stroke.points[1].x == 65535u && stroke.points[1].y == 65535u);
+}
+
 int main(void) {
     RUN_TEST(test_annotation_wire_and_canvas);
+    RUN_TEST(test_drag_across_the_whole_screen);
     RUN_TEST(test_video_blur_portrait);
     RUN_TEST(test_live_captions);
     RUN_TEST(test_calendar_ics);

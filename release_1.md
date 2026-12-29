@@ -26,6 +26,7 @@ Never ticked. Do some of it alongside every other task.
 - [x] Members without a verified key cannot read your channel messages, and you are not told.
 - [x] An admin warns someone: that person never sees the warning.
 - [x] A file that is too large or unreadable disappears from the message box.
+- [x] Huddles carry no sound, camera or shared screen, and recordings are empty.
 
 **Smaller fixes**
 
@@ -39,7 +40,7 @@ Never ticked. Do some of it alongside every other task.
 - [x] Avatar crop with zoom and pan (`media_avatar_crop_region`).
 - [ ] Live captions through `whisper-cli` (`captions_transcribe_*`).
 - [x] Canvas checklists that toggle on click (`canvas_toggle_checklist`).
-- [ ] Drawing on a shared screen (`annotate_drag_*`).
+- [x] Drawing on a shared screen (`annotate_drag_*`).
 
 **Out-of-date documentation**
 

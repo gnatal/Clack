@@ -194,6 +194,7 @@ static void ui_panes(const AppState *state, Arena *frame) {
 
 Clay_RenderCommandArray ui_build_layout(const AppState *state, UiText *text, Arena *frame) {
     rich_view_begin_frame(text);
+    clay_util_drop_stale_elements();
     Clay_BeginLayout();
     CLAY({
         .id = CLAY_ID("Root"),
@@ -437,7 +438,6 @@ static const UiHitRule CALL_HIT_RULES[] = {
     {SETTINGS_CALL_CAPTIONS_ID, UI_HIT_HUDDLE_CAPTIONS, false},
     {HUDDLE_BAR_THREAD_ID, UI_HIT_HUDDLE_THREAD, false},
     {HUDDLE_BAR_LEAVE_ID, UI_HIT_HUDDLE_LEAVE, false},
-    {HUDDLE_BAR_CLEAR_ANN_ID, UI_HIT_HUDDLE_CLEAR_ANNOTATE, false},
     {CHANNEL_HEADER_CALL_ID, UI_HIT_CALL_VOICE, false},
     {CHANNEL_HEADER_VIDEO_ID, UI_HIT_CALL_VIDEO, false},
     {CHANNEL_HEADER_DEVICES_ID, UI_HIT_CALL_DEVICES, false},
@@ -450,6 +450,9 @@ static const UiHitRule CALL_HIT_RULES[] = {
     {CALL_BAR_SCREEN_ID, UI_HIT_CALL_SCREEN, false},
     {CALL_BAR_BLUR_ID, UI_HIT_CALL_BLUR, false},
     {CALL_BAR_HANGUP_ID, UI_HIT_CALL_HANGUP, false},
+    {CALL_BAR_DRAW_ID, UI_HIT_CALL_DRAW, false},
+    {CALL_BAR_CLEAR_DRAWINGS_ID, UI_HIT_CALL_CLEAR_DRAWINGS, false},
+    {CALL_BAR_SHARED_SCREEN_ID, UI_HIT_CALL_SHARED_SCREEN, false},
     {CALL_BAR_RELAY_ID, UI_HIT_CALL_RELAY, false},
     {MODAL_CALL_RELAY_ID, UI_HIT_CALL_RELAY, false},
     {MODAL_CALL_MIC_ID, UI_HIT_CALL_PICK_MIC, true},
@@ -582,6 +585,16 @@ float ui_avatar_crop_box_side(void) {
 
 float ui_avatar_zoom_fraction_at(float x) {
     return ui_hit_fraction(CLAY_ID(MODAL_AVATAR_ZOOM_ID), x);
+}
+
+bool ui_call_screen_point(float x, float y, float *out_norm_x, float *out_norm_y) {
+    Clay_ElementData data = Clay_GetElementData(CLAY_ID(CALL_BAR_SHARED_SCREEN_ID));
+    if (!data.found || data.boundingBox.width <= 0.0f || data.boundingBox.height <= 0.0f) {
+        return false;
+    }
+    *out_norm_x = SDL_clamp((x - data.boundingBox.x) / data.boundingBox.width, 0.0f, 1.0f);
+    *out_norm_y = SDL_clamp((y - data.boundingBox.y) / data.boundingBox.height, 0.0f, 1.0f);
+    return true;
 }
 
 UiHit ui_hit_test(float x, float y) {

@@ -26,6 +26,7 @@ static void app_call_reset_state(AppState *state) {
     AppCall *c = &state->call;
     call_engine_stop(c->engine);
     app_call_destroy_textures(c);
+    app_call_drawings_reset(state);
     crypto_wipe(c->incoming_relay_token, sizeof(c->incoming_relay_token));
     c->state = CALL_STATE_IDLE;
     c->call_id = 0;
@@ -70,6 +71,7 @@ ErrCode app_call_init(AppState *state, AppWakeFn wake_fn, void *wake_userdata) {
     (void)wake_userdata;
     AppCall *c = &state->call;
     memset(c, 0, sizeof(*c));
+    annotate_canvas_init(&c->annotations);
     return ERR_OK;
 }
 
@@ -108,6 +110,7 @@ void app_call_start(AppState *state, bool want_video) {
     if (ch->dm_peer_id == state->self_user_id) {
         return;
     }
+    app_huddle_leave(state);
     uint8_t pubkey[PROTO_KEY_BYTES];
     uint32_t local_ip = 0;
     uint16_t udp_port = 0;
@@ -139,6 +142,7 @@ void app_call_accept(AppState *state, bool want_video) {
     if (c->state != CALL_STATE_INCOMING || c->call_id == 0 || !app_call_ensure(state)) {
         return;
     }
+    app_huddle_leave(state);
     uint8_t pubkey[PROTO_KEY_BYTES];
     uint32_t local_ip = 0;
     uint16_t udp_port = 0;
@@ -222,14 +226,19 @@ void app_call_toggle_screen_share(AppState *state) {
     state->needs_redraw = true;
 }
 
-void app_call_toggle_blur(AppState *state) {
+void app_call_apply_blur(AppState *state) {
     AppCall *c = &state->call;
-    state->prefs.call_background_blur = !state->prefs.call_background_blur;
-    (void)ui_prefs_save(state->prefs_path, &state->prefs);
+    call_engine_set_blur(state->huddle.engine, state->prefs.call_background_blur);
     if (c->engine != NULL) {
         call_engine_set_blur(c->engine, state->prefs.call_background_blur);
         c->snap = call_engine_snapshot(c->engine);
     }
+}
+
+void app_call_toggle_blur(AppState *state) {
+    state->prefs.call_background_blur = !state->prefs.call_background_blur;
+    (void)ui_prefs_save(state->prefs_path, &state->prefs);
+    app_call_apply_blur(state);
     state->needs_redraw = true;
 }
 
@@ -256,6 +265,7 @@ void app_call_select_mic(AppState *state, uint32_t index) {
     uint32_t mic = 0, spk = 0, cam = 0;
     call_engine_selected_devices(c->engine, &mic, &spk, &cam);
     call_engine_select_devices(c->engine, c->devices.mics[index].id, spk, cam);
+    app_huddle_media_use_devices(state);
     state->needs_redraw = true;
 }
 
@@ -267,6 +277,7 @@ void app_call_select_speaker(AppState *state, uint32_t index) {
     uint32_t mic = 0, spk = 0, cam = 0;
     call_engine_selected_devices(c->engine, &mic, &spk, &cam);
     call_engine_select_devices(c->engine, mic, c->devices.speakers[index].id, cam);
+    app_huddle_media_use_devices(state);
     state->needs_redraw = true;
 }
 
@@ -278,6 +289,7 @@ void app_call_select_camera(AppState *state, uint32_t index) {
     uint32_t mic = 0, spk = 0, cam = 0;
     call_engine_selected_devices(c->engine, &mic, &spk, &cam);
     call_engine_select_devices(c->engine, mic, spk, c->devices.cameras[index].id);
+    app_huddle_media_use_devices(state);
     state->needs_redraw = true;
 }
 
@@ -342,7 +354,6 @@ static void app_call_on_answered(AppState *state, const NetEvent *evt) {
     state->needs_redraw = true;
 }
 
-
 void app_call_on_net_event(AppState *state, const NetEvent *evt) {
     AppCall *c = &state->call;
     switch (evt->type) {
@@ -384,6 +395,26 @@ void app_call_on_connection_change(AppState *state, bool is_online) {
     }
 }
 
+bool app_call_store_frame(SDL_Renderer *renderer, SDL_Texture **texture, const uint8_t *i420, uint32_t width,
+                          uint32_t height, uint32_t *texture_w, uint32_t *texture_h) {
+    if (*texture == NULL || *texture_w != width || *texture_h != height) {
+        if (*texture != NULL) {
+            SDL_DestroyTexture(*texture);
+        }
+        *texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_IYUV, SDL_TEXTUREACCESS_STREAMING, (int)width,
+                                     (int)height);
+        *texture_w = (*texture != NULL) ? width : 0u;
+        *texture_h = (*texture != NULL) ? height : 0u;
+    }
+    if (*texture == NULL) {
+        return false;
+    }
+    size_t y_bytes = (size_t)width * (size_t)height;
+    size_t uv_bytes = (size_t)(width / 2u) * (size_t)(height / 2u);
+    return SDL_UpdateYUVTexture(*texture, NULL, i420, (int)width, i420 + y_bytes, (int)(width / 2u),
+                                i420 + y_bytes + uv_bytes, (int)(width / 2u));
+}
+
 static void app_call_upload_video(AppState *state, bool is_local) {
     AppCall *c = &state->call;
     if (c->engine == NULL || c->frame_copy_buf == NULL || state->renderer == NULL) {
@@ -399,21 +430,7 @@ static void app_call_upload_video(AppState *state, bool is_local) {
                                       CALL_I420_MAX_BYTES, &w, &h, &gen)) {
         return;
     }
-    if (*tex == NULL || *tex_w != w || *tex_h != h) {
-        if (*tex != NULL) {
-            SDL_DestroyTexture(*tex);
-        }
-        *tex = SDL_CreateTexture(state->renderer, SDL_PIXELFORMAT_IYUV,
-                                 SDL_TEXTUREACCESS_STREAMING, (int)w, (int)h);
-        *tex_w = (*tex != NULL) ? w : 0u;
-        *tex_h = (*tex != NULL) ? h : 0u;
-    }
-    if (*tex != NULL) {
-        size_t y_bytes = (size_t)w * (size_t)h;
-        size_t uv_bytes = (size_t)(w / 2u) * (size_t)(h / 2u);
-        SDL_UpdateYUVTexture(*tex, NULL, c->frame_copy_buf, (int)w,
-                             c->frame_copy_buf + y_bytes, (int)(w / 2u),
-                             c->frame_copy_buf + y_bytes + uv_bytes, (int)(w / 2u));
+    if (app_call_store_frame(state->renderer, tex, c->frame_copy_buf, w, h, tex_w, tex_h)) {
         *tex_gen = gen;
         state->needs_redraw = true;
     }
@@ -443,6 +460,7 @@ void app_call_drain(AppState *state) {
     }
     app_call_upload_video(state, true);
     app_call_upload_video(state, false);
+    app_call_drawings_tick(state);
 
     if (c->call_id != 0 &&
         (next.is_muted != c->sent_muted || next.cam_enabled != c->sent_video ||
@@ -460,45 +478,37 @@ void app_call_drain(AppState *state) {
     }
 }
 
-void app_call_on_sdl_event(AppState *state, const SDL_Event *event) {
-    AppCall *c = &state->call;
-    if (c->engine == NULL) {
-        return;
-    }
+static void app_call_route_device_event(CallEngine *engine, const SDL_Event *event) {
     switch (event->type) {
     case SDL_EVENT_AUDIO_DEVICE_REMOVED:
-        call_engine_on_audio_device_removed(c->engine, (uint32_t)event->adevice.which);
-        if (state->modal == MODAL_CALL_DEVICES) {
-            app_call_refresh_devices(state);
-        }
-        break;
-    case SDL_EVENT_AUDIO_DEVICE_ADDED:
-        if (state->modal == MODAL_CALL_DEVICES) {
-            app_call_refresh_devices(state);
-        }
+        call_engine_on_audio_device_removed(engine, (uint32_t)event->adevice.which);
         break;
     case SDL_EVENT_CAMERA_DEVICE_REMOVED:
-        call_engine_on_camera_device_removed(c->engine, (uint32_t)event->cdevice.which);
-        if (state->modal == MODAL_CALL_DEVICES) {
-            app_call_refresh_devices(state);
-        }
-        break;
-    case SDL_EVENT_CAMERA_DEVICE_ADDED:
-        if (state->modal == MODAL_CALL_DEVICES) {
-            app_call_refresh_devices(state);
-        }
+        call_engine_on_camera_device_removed(engine, (uint32_t)event->cdevice.which);
         break;
     case SDL_EVENT_CAMERA_DEVICE_APPROVED:
-        call_engine_on_camera_permission(c->engine, true);
+        call_engine_on_camera_permission(engine, true);
         break;
     case SDL_EVENT_CAMERA_DEVICE_DENIED:
-        call_engine_on_camera_permission(c->engine, false);
+        call_engine_on_camera_permission(engine, false);
         break;
     default:
         break;
     }
 }
 
+void app_call_on_sdl_event(AppState *state, const SDL_Event *event) {
+    CallEngine *engines[] = {state->call.engine, state->huddle.engine};
+    for (size_t i = 0; i < SDL_arraysize(engines); i++) {
+        app_call_route_device_event(engines[i], event);
+    }
+    bool is_list_changed = event->type == SDL_EVENT_AUDIO_DEVICE_REMOVED || event->type == SDL_EVENT_AUDIO_DEVICE_ADDED ||
+                           event->type == SDL_EVENT_CAMERA_DEVICE_REMOVED || event->type == SDL_EVENT_CAMERA_DEVICE_ADDED;
+    if (is_list_changed && state->modal == MODAL_CALL_DEVICES) {
+        app_call_refresh_devices(state);
+    }
+}
+
 bool app_call_is_animating(const AppState *state) {
-    return state->call.state == CALL_STATE_ACTIVE;
+    return state->call.state == CALL_STATE_ACTIVE || state->huddle.is_media_running;
 }

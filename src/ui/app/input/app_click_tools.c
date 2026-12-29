@@ -17,6 +17,9 @@ bool app_click_call(AppState *state, const UiHit *hit) {
     case UI_HIT_CALL_PICK_MIC:     app_call_select_mic(state, hit->index); break;
     case UI_HIT_CALL_PICK_SPEAKER: app_call_select_speaker(state, hit->index); break;
     case UI_HIT_CALL_PICK_CAMERA:  app_call_select_camera(state, hit->index); break;
+    case UI_HIT_CALL_DRAW:           app_call_toggle_draw(state); break;
+    case UI_HIT_CALL_CLEAR_DRAWINGS: app_call_clear_drawings(state); break;
+    case UI_HIT_CALL_SHARED_SCREEN:  break;
     case UI_HIT_INPUT_VIDEO:
         if (state->call.state == CALL_STATE_IDLE) {
             app_call_start(state, true);
@@ -47,7 +50,6 @@ bool app_click_huddle(AppState *state, const UiHit *hit) {
     case UI_HIT_HUDDLE_CAPTIONS:       app_huddle_toggle_captions(state); break;
     case UI_HIT_HUDDLE_THREAD:         app_huddle_open_thread(state); break;
     case UI_HIT_HUDDLE_LEAVE:          app_huddle_leave(state); break;
-    case UI_HIT_HUDDLE_CLEAR_ANNOTATE: app_huddle_clear_annotations(state); break;
     default: return false;
     }
     return true;

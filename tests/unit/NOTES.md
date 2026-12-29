@@ -120,6 +120,8 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 - `uint8_t dummy[16] = {1};` — Verify dropped-frame detection triggers keyframe request signal.
 
 ## `test_call_engine.c`
+- `static bool peer_start(PeerRig *rig) {` — The other end of the call is a bare loopback socket with its own `MediaCrypto`, so the test reads and forges real encrypted datagrams.
+- `peer_send_stroke(&rig, &bad, 3u);` — Correctly sealed but with trailing bytes: a hostile peer has valid keys, so the decoder must refuse it.
 - `static void test_state_privacy_and_hotplug(void) {` — Verifies: 1. Hardware capture handles are strictly closed in IDLE and OUTGOING states. 2. Relay-Only privacy mode suppresses local UDP port advertisement (0). 3. Mid-call hot-plug removal events (mic, speaker, camera) and permission denials are handled gracefully without crashing or leaking memory.
 - `CallSnapshot snap = call_engine_snapshot(engine);` — Hardware must be strictly closed in IDLE.
 - `uint8_t pubkey[PROTO_KEY_BYTES];` — Relay-Only privacy mode: prepare_outgoing must advertise port 0 & ip 0.
@@ -354,6 +356,9 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 - `memset(&p, 0, sizeof(p));` — PACKET_HUDDLE_STATE bidirectional + invalid flag rejection
 - `p.data.huddle_state.state_flags = 0x80u;` — Unknown flag bit.
 - `memset(&p, 0, sizeof(p));` — PACKET_HUDDLE_PARTICIPANTS round-trip with 3 members
+
+## `test_huddle_media.c`
+- **File overview:** Three `HuddleMedia` peers without network or hardware: two people heard at once, the active speaker, camera and screen frames, stale pictures, broken packets, rate-limited keyframe requests, a removed peer, and the starter's key surviving the hub's id.
 
 ## `test_i18n.c`
 - **File overview:** Part 22: message catalogs are files on disk, so they are hostile input.
@@ -932,6 +937,7 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 - `ringbuf_consume(&rb, 20);` — Now 12 bytes remain, contiguous at [4..15].
 
 ## `test_screen_annotate.c`
+- `static void test_drag_across_the_whole_screen(void) {` — Corner to corner in one move: the squared distance used to overflow `int32_t`.
 - `CHECK_ERR(annotate_decode(bytes_make(wire, len - 1u), 10, 1000, &dec), ERR_MALFORMED_PACKET);` — Truncated, trailing, and invalid kind/count must be rejected.
 - `AnnotateCanvas canvas;` — Canvas apply, fade alpha, prune, and clear.
 - `CHECK_ERR(annotate_canvas_apply(&canvas, &dec, 2000), ERR_OK);` — ANNOTATE_CLEAR clears only that sender's strokes.

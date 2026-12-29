@@ -393,7 +393,7 @@ static void app_on_server_error(AppState *state, const NetEvent *evt) {
         return;
     }
     if (app_apps_on_server_error(state, code) || app_auth_on_server_error(state, code) || app_profile_on_server_error(code) ||
-        app_call_on_server_error(state, code) || app_sec_on_server_error(state, code)) {
+        app_huddle_on_server_error(state, code) || app_call_on_server_error(state, code) || app_sec_on_server_error(state, code)) {
         return;
     }
     switch (code) {
@@ -693,6 +693,7 @@ void app_drain_events(AppState *state) {
     app_drain_pages(state);
     app_media_drain(state);
     app_call_drain(state);
+    app_huddle_drain(state);
     app_unfurl_drain(state);
     app_prod_b_drain_translate(state);
     app_polish_tick(state);

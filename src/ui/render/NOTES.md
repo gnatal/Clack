@@ -3,6 +3,7 @@
 Window layout and drawing: Clay glue, text, glyphs and GPU output.
 
 ## `clay_impl.c`
+- `void clay_util_drop_stale_elements(void) {` — Clay never removes an element id from its table. Once `CLAY_MAX_ELEMENTS` different ids had been seen, new controls got no box and could not be clicked. At half full, this keeps only the ids of the last layout. Call it right before `Clay_BeginLayout()`: the kept boxes are what hover and scroll read during the next layout.
 - `#define CLAY_MAX_CLIP_ELEMENTS 512` — The single translation unit that compiles Clay's implementation. Built with warnings disabled (third-party code); see CMakeLists.txt.
 - `#define CLAY_MAX_CLIP_ELEMENTS 512` — Elements with .clip allowed per frame (a patch to third_party/clay.h; upstream allows 10). Covers 256 sidebar rows + 200 member rows + visible attachment titles + scroll areas with headroom while keeping Clay's persistent arena compact.
 - `size_t clay_util_list_elements(ClayElementInfo *out, size_t cap) {` — Part 22: every element with an id laid out in the current frame, in document order (the order of Clay's layout element array), for keyboard focus and the accessibility tree. Elements without an id are not listed.
@@ -173,6 +174,7 @@ Window layout and drawing: Clay glue, text, glyphs and GPU output.
 - `float fraction;` — 0..1 across the element (UI_HIT_MEDIA_SCRUB, UI_HIT_VIEWER_SCRUB).
 
 ## `render.c`
+- `static void render_ink_stroke(SDL_Renderer *renderer, SDL_FRect box, const UiInkStroke *stroke, float density) {` — One strip for the whole stroke, not a quad per segment: overlapping quads would show as dark dots while the stroke fades.
 - `#define CORNER_SEGMENTS_MAX 6` — Emoji and emote quads are batched (glyph_atlas.h). Anything that could cover them or changes the clip flushes the batch first, so batching never changes what ends up on top. Rounded rectangles adapt corner segments to pixel radius (`2` for r<=4, `3` for r<=12, `4` for r<=24, `6` above), use a vertex-0 triangle fan, fall back to `SDL_RenderFillRect` for untextured r<=1.5 px, skip zero-alpha rects, and cull commands outside the current clip rect so SDL's renderer vertex buffer stays compact.
 - `uint64_t now_ms;` — One clock for every animated emote this frame.
 - `bool reduced_motion;` — Freeze animated emotes on frame 0 (Part 11).

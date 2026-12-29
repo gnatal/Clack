@@ -322,7 +322,8 @@ static bool main_is_over_code_copy(MainCtx *m, float x, float y) {
 }
 
 static SDL_Cursor *main_pick_cursor(MainCtx *m, float x, float y) {
-    if (app_sidebar_drag_is_active(m->app) || app_avatar_drag_is_active(m->app)) {
+    if (app_sidebar_drag_is_active(m->app) || app_avatar_drag_is_active(m->app) ||
+        app_call_draw_is_active(m->app)) {
         return m->pointer_cursor;
     }
     if (m->app->selection.is_dragging || m->app->is_input_dragging) {
@@ -388,7 +389,8 @@ static void main_sync_popouts(MainCtx *m) {
 }
 
 static void main_handle_motion(MainCtx *m, const SDL_MouseMotionEvent *motion) {
-    if (app_sidebar_drag_is_armed(m->app) || app_avatar_drag_is_active(m->app)) {
+    if (app_sidebar_drag_is_armed(m->app) || app_avatar_drag_is_active(m->app) ||
+        app_call_draw_is_active(m->app)) {
         float cs = main_coord_scale(m->window);
         app_handle_pointer_drag(m->app, motion->x * cs, motion->y * cs, &m->frame);
     }

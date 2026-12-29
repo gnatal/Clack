@@ -87,11 +87,12 @@ static bool app_click_route(AppState *state, const UiHit *hit) {
     case UI_HIT_CALL_DECLINE: case UI_HIT_CALL_MUTE: case UI_HIT_CALL_CAMERA: case UI_HIT_CALL_SCREEN:
     case UI_HIT_CALL_BLUR: case UI_HIT_CALL_HANGUP: case UI_HIT_CALL_DEVICES: case UI_HIT_CALL_RELAY:
     case UI_HIT_CALL_PICK_MIC: case UI_HIT_CALL_PICK_SPEAKER: case UI_HIT_CALL_PICK_CAMERA:
+    case UI_HIT_CALL_DRAW: case UI_HIT_CALL_CLEAR_DRAWINGS: case UI_HIT_CALL_SHARED_SCREEN:
     case UI_HIT_INPUT_VIDEO: case UI_HIT_INPUT_MIC:
         return app_click_call(state, hit);
     case UI_HIT_HUDDLE_TOGGLE: case UI_HIT_HUDDLE_MUTE: case UI_HIT_HUDDLE_VIDEO: case UI_HIT_HUDDLE_SCREEN:
     case UI_HIT_HUDDLE_RECORD: case UI_HIT_HUDDLE_BLUR: case UI_HIT_HUDDLE_CAPTIONS:
-    case UI_HIT_HUDDLE_THREAD: case UI_HIT_HUDDLE_LEAVE: case UI_HIT_HUDDLE_CLEAR_ANNOTATE:
+    case UI_HIT_HUDDLE_THREAD: case UI_HIT_HUDDLE_LEAVE:
         return app_click_huddle(state, hit);
     case UI_HIT_PINS_OPEN: case UI_HIT_PINS_CLOSE: case UI_HIT_PIN_JUMP: case UI_HIT_PIN_UNPIN:
     case UI_HIT_LATER_VIEW: case UI_HIT_SCHEDULED_VIEW: case UI_HIT_LATER_TAB: case UI_HIT_BOOKMARK_JUMP:
@@ -150,6 +151,7 @@ static bool app_press_feed_target(AppState *state, float x, float y, uint32_t cl
 UiHit app_handle_pointer_press(AppState *state, float x, float y, uint32_t clicks, bool is_shift, Arena *frame) {
     app_sidebar_drag_cancel(state);
     app_avatar_drag_end(state);
+    app_call_draw_end(state);
     Clay_SetPointerState((Clay_Vector2){x, y}, true);
     UiHit hit = ui_hit_test(x, y);
     UiHit resolved = hit;
@@ -181,6 +183,8 @@ UiHit app_handle_pointer_press(AppState *state, float x, float y, uint32_t click
         app_avatar_drag_begin(state, AVATAR_DRAG_PAN, x, y);
     } else if (hit.kind == UI_HIT_AVATAR_ZOOM) {
         app_avatar_drag_begin(state, AVATAR_DRAG_ZOOM, x, y);
+    } else if (hit.kind == UI_HIT_CALL_SHARED_SCREEN) {
+        app_call_draw_begin(state, x, y);
     }
     return resolved;
 }
@@ -191,6 +195,9 @@ void app_handle_pointer_drag(AppState *state, float x, float y, Arena *frame) {
     }
     if (app_avatar_drag_is_active(state)) {
         app_avatar_drag_update(state, x, y);
+    }
+    if (app_call_draw_is_active(state)) {
+        app_call_draw_update(state, x, y);
     }
 }
 
@@ -214,6 +221,10 @@ void app_handle_pointer_release(AppState *state, float x, float y, Arena *frame)
     if (app_avatar_drag_is_active(state)) {
         app_avatar_drag_update(state, x, y);
         app_avatar_drag_end(state);
+    }
+    if (app_call_draw_is_active(state)) {
+        app_call_draw_update(state, x, y);
+        app_call_draw_end(state);
     }
     app_select_release(state);
 }
