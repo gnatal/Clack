@@ -9,7 +9,7 @@
 #include "core/emoji_data.h"
 #include "core/log.h"
 
-#define DB_SCHEMA_VERSION 16
+#define DB_SCHEMA_VERSION 17
 
 static const char *const DB_SCHEMA_V1 =
     "CREATE TABLE IF NOT EXISTS messages ("
@@ -261,6 +261,14 @@ static const char *const DB_SCHEMA_V16 =
     ");"
     "PRAGMA user_version = 16;";
 
+static const char *const DB_SCHEMA_V17 =
+    "CREATE TABLE rollback_guard ("
+    "  id         INTEGER PRIMARY KEY CHECK (id = 1),"
+    "  generation INTEGER NOT NULL CHECK (generation >= 0)"
+    ");"
+    "INSERT INTO rollback_guard (id, generation) VALUES (1, 0);"
+    "PRAGMA user_version = 17;";
+
 #define DB_MESSAGE_SELECT_COLS \
     "SELECT m.id, m.author_id, COALESCE(u.name, ''), m.body, m.sent_at_ms, m.att_sha," \
     " m.att_size, m.att_kind, m.att_width, m.att_height, m.att_duration_ms, m.att_name," \
@@ -509,6 +517,8 @@ const char *const DB_SQL[DB_STMT_COUNT] = {
     [DB_STMT_SET_PERSONAL_SYNC_VER] =
         "INSERT INTO personal_sync_meta (id, version) VALUES (1, ?1) "
         "ON CONFLICT(id) DO UPDATE SET version = excluded.version;",
+    [DB_STMT_GET_GENERATION] = "SELECT generation FROM rollback_guard WHERE id = 1;",
+    [DB_STMT_SET_GENERATION] = "UPDATE rollback_guard SET generation = ?1 WHERE id = 1;",
 };
 
 ErrCode db_exec(DbContext *db, const char *sql) {
@@ -558,6 +568,9 @@ ErrCode db_migrate(DbContext *db) {
         LOG_ERROR("database schema v%d is newer than this build (v%d)", version, DB_SCHEMA_VERSION);
         return ERR_DB;
     }
+    if (version == 0 && db->origin == DB_ORIGIN_EXISTING) {
+        db->origin = DB_ORIGIN_CREATED;
+    }
     if (version < 1) {
         err = db_apply_step(db, DB_SCHEMA_V1);
     }
@@ -605,6 +618,9 @@ ErrCode db_migrate(DbContext *db) {
     }
     if (err == ERR_OK && version < 16) {
         err = db_apply_step(db, DB_SCHEMA_V16);
+    }
+    if (err == ERR_OK && version < 17) {
+        err = db_apply_step(db, DB_SCHEMA_V17);
     }
     return err;
 }

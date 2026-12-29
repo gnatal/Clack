@@ -201,6 +201,7 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 - `int count = 0;` — Page 1 is intact so the open may succeed; reading the page may not.
 - `CHECK(file_contains(t.path, MARKER));` — Pre-Part-10 files are plaintext.
 - `CHECK(hits == 1);` — The FTS index was rebuilt from migrated history.
+- `static void test_generation_orders_copies(void) {` — A new file is never older; an existing one is older exactly when its generation is below the expected one, and the generation survives a reopen.
 - `CHECK(hits.count == 2 && hits.ids[0] == 2 && hits.ids[1] == 1);` — Newest first.
 - `hits = search(db, "laz", ERR_OK);` — Prefix on the last word.
 - `hits = search(db, "creme brulee", ERR_OK);` — Diacritics folded.

@@ -94,13 +94,22 @@ typedef enum {
     DB_STMT_TRIM_MOD_WARNINGS,
     DB_STMT_DELETE_MOD_WARNING,
     DB_STMT_LOAD_MOD_WARNINGS,
+    DB_STMT_GET_GENERATION,
+    DB_STMT_SET_GENERATION,
     DB_STMT_COUNT,
 } DbStmt;
+
+typedef enum {
+    DB_ORIGIN_EXISTING,
+    DB_ORIGIN_CREATED,
+    DB_ORIGIN_PLAINTEXT,
+} DbOrigin;
 
 struct DbContext {
     sqlite3 *handle;
     sqlite3_stmt *stmts[DB_STMT_COUNT];
     CryptVfs *vfs;
+    DbOrigin origin;
 };
 
 extern const char *const DB_SQL[DB_STMT_COUNT];

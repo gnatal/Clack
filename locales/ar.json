@@ -256,6 +256,7 @@
     "That reset code is wrong, used or expired. Ask for a new one.": "رمز إعادة التعيين خاطئ أو مستخدم أو منتهي الصلاحية. اطلب رمزًا جديدًا.",
     "The app and this server can read what you send with a command.": "يمكن للتطبيق ولهذا الخادم قراءة ما ترسله مع الأمر.",
     "The keys did not arrive intact. Try linking again.": "لم تصل المفاتيح سليمة. حاول الربط مرة أخرى.",
+    "The message history on this device was replaced by an older copy. Clack set that copy aside and is loading your messages from the server again. Drafts and unsent messages may be missing.": "استُبدل سجل الرسائل على هذا الجهاز بنسخة أقدم. وضع Clack تلك النسخة جانبًا ويعيد تحميل رسائلك من الخادم. قد تكون بعض المسودات والرسائل غير المرسلة مفقودة.",
     "The server cannot take more accounts.": "لا يمكن للخادم قبول المزيد من الحسابات.",
     "The server is busy with another request from you. Try again.": "الخادم مشغول بطلب آخر منك. حاول مرة أخرى.",
     "The server refused the request.": "رفض الخادم الطلب.",

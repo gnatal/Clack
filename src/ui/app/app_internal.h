@@ -12,6 +12,7 @@ ErrCode app_e2ee_init(AppState *state, const DbSession *session);
 ErrCode app_e2ee_on_stored_replay(uint64_t replay_key, uint64_t message_id, void *userdata);
 void app_group_on_stored_key(const DbSenderKey *key, void *userdata);
 ErrCode app_storage_open(AppState *state, DbContext **out_db);
+void app_storage_close(AppState *state);
 void app_search_on_page(AppState *state, StorePage *page);
 void app_search_set_tab(AppState *state, AppSearchTab tab);
 void app_search_toggle_sort(AppState *state);

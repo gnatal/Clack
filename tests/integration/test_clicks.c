@@ -24,6 +24,7 @@
 #include "ui/components/dialogs/modals.h"
 #include "ui/components/dialogs/welcome.h"
 #include "ui/components/navigation/activity_bar.h"
+#include "ui/components/navigation/cache_replaced_banner.h"
 #include "ui/components/navigation/channel_header.h"
 #include "ui/components/navigation/sidebar.h"
 #include "ui/components/panels/call_bar.h"
@@ -264,6 +265,7 @@ static const HitCase ACTION_HIT_CASES[] = {
     {MODAL_REMIND_PRESET_ID, 1u, UI_HIT_REMIND_PRESET, 1u},
     {MODAL_FORWARD_TARGET_ID, 1u, UI_HIT_FORWARD_TARGET, 1u},
     {KEY_NOTICE_DISMISS_ID, 1u, UI_HIT_KEY_NOTICE_DISMISS, 1u},
+    {CACHE_REPLACED_DISMISS_ID, 0u, UI_HIT_CACHE_NOTICE_DISMISS, 0u},
     {MODAL_SNIPPET_LANG_PREV_ID, 0u, UI_HIT_SNIPPET_LANG_PREV, 0u},
     {MODAL_SNIPPET_LANG_NEXT_ID, 0u, UI_HIT_SNIPPET_LANG_NEXT, 0u},
     {SETTINGS_TRANSLATE_TOGGLE_ID, 0u, UI_HIT_TRANSLATE_TOGGLE, 0u},

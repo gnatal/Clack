@@ -164,6 +164,14 @@ typedef void (*DbOutboxVisitor)(const DbOutboxItem *item, void *userdata);
 ErrCode db_open(const char *path, DbContext **out_db);
 ErrCode db_open_encrypted(const char *path, const DbCipher *cipher, DbContext **out_db);
 ErrCode db_delete_files(const char *path);
+
+#define DB_SET_ASIDE_SUFFIX ".older-copy"
+
+StrSlice db_file_path(const DbContext *db);
+ErrCode db_get_generation(DbContext *db, uint64_t *out_generation);
+ErrCode db_is_older_copy(DbContext *db, uint64_t expected_generation, bool *out_is_older);
+ErrCode db_advance_generation(DbContext *db, uint64_t min_generation, uint64_t *out_generation);
+ErrCode db_set_aside_files(const char *path);
 void db_close(DbContext **db);
 
 ErrCode db_begin(DbContext *db);

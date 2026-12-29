@@ -24,6 +24,7 @@
 #include "ui/components/panels/productivity_views.h"
 #include "ui/components/panels/unreads_view.h"
 #include "ui/components/settings/settings_modal.h"
+#include "ui/components/navigation/cache_replaced_banner.h"
 #include "ui/components/navigation/moderation_banner.h"
 #include "ui/components/navigation/server_key_banner.h"
 #include "ui/components/navigation/sidebar.h"
@@ -148,6 +149,7 @@ static void ui_center_pane(const AppState *state, Arena *frame) {
         },
     }) {
         server_key_banner_layout(state);
+        cache_replaced_banner_layout(state, frame);
         moderation_banner_layout(state, frame);
         ui_center_view(state, frame);
     }
@@ -416,6 +418,7 @@ static const UiHitRule PRODUCTIVITY_HIT_RULES[] = {
     {MODAL_REMIND_PRESET_ID, UI_HIT_REMIND_PRESET, true},
     {MODAL_FORWARD_TARGET_ID, UI_HIT_FORWARD_TARGET, true},
     {KEY_NOTICE_DISMISS_ID, UI_HIT_KEY_NOTICE_DISMISS, true},
+    {CACHE_REPLACED_DISMISS_ID, UI_HIT_CACHE_NOTICE_DISMISS, false},
     {MODAL_SNIPPET_LANG_PREV_ID, UI_HIT_SNIPPET_LANG_PREV, true},
     {MODAL_SNIPPET_LANG_NEXT_ID, UI_HIT_SNIPPET_LANG_NEXT, true},
     {SETTINGS_TRANSLATE_TOGGLE_ID, UI_HIT_TRANSLATE_TOGGLE, true},

@@ -788,7 +788,11 @@ ErrCode store_start(DbContext **db, StoreWakeFn wake_fn, void *wake_userdata, St
     return ERR_OK;
 }
 
-void store_stop(Store **store) {
+void store_stop_and_take_db(Store **store, DbContext **out_db) {
+    if (out_db == NULL) {
+        return;
+    }
+    *out_db = NULL;
     if (store == NULL || *store == NULL) {
         return;
     }
@@ -810,9 +814,16 @@ void store_stop(Store **store) {
     queue_destroy(&s->commands);
     queue_destroy(&s->results);
     slab_ring_destroy(&s->text_slab);
-    db_close(&s->db);
+    *out_db = s->db;
+    s->db = NULL;
     free(s);
     *store = NULL;
+}
+
+void store_stop(Store **store) {
+    DbContext *db = NULL;
+    store_stop_and_take_db(store, &db);
+    db_close(&db);
 }
 
 static ErrCode store_push(Store *store, StoreCommand *cmd) {

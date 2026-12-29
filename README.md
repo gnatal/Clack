@@ -422,7 +422,7 @@ With the hub stopped (a live hub exports from the Admin Console instead):
 - **Companions:** `libclack_client` does not implement E2EE yet (sending text works for bot accounts; people need E2EE support before posting through it), and the mobile push relay service and the web companion are designed but not built ([`documentation/companions.md`](documentation/companions.md)).
 - **Bots:** what bots post, and the commands and presses people send them, can be read by the server; bots cannot read encrypted messages. Outgoing event subscriptions and editing a posted card are not built yet ([`documentation/bots.md`](documentation/bots.md)).
 - **Direct calls are IPv4:** Peer-to-peer call media is IPv4-only; calls over IPv6 go through the hub's relay.
-- **Encrypted cache:** The encrypted SQLite cache does not detect whole-file rollback to an older copy (see [`documentation/sender_keys.md`](documentation/sender_keys.md#known-limitations)).
+- **Encrypted cache:** An older copy of the local database is detected on the next start, but a deleted database, a deleted keychain entry or a copy made and restored within one crashed session is not (see [`documentation/sender_keys.md`](documentation/sender_keys.md#known-limitations)).
 - **Attachments:** Interrupted uploads resume, but downloads start again from the beginning; one audio/video file plays at a time (see [`documentation/media_pipeline.md`](documentation/media_pipeline.md#7-known-limitations)).
 
 ---

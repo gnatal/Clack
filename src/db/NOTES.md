@@ -67,6 +67,8 @@ Extracted code comments for `src/db/`, anchored by file and nearby symbol.
 - `static const char *const DB_SCHEMA_V13 =` — v13 (Part 20): persist Group DMs (channels.kind = 2) in local encrypted SQLite so they appear immediately on launch without waiting for hub re-announcement.
 - `static const char *const DB_SCHEMA_V14 =` — v14: every DM envelope already accepted (e2ee_dm_replay_key) and the hub message id it came under, so a replay is caught after a restart too. Rows are kept when a channel is deleted. Messages cached before v14 have no row: their envelopes were not stored.
 - `static const char *const DB_SCHEMA_V16 =` — v16: undismissed admin moderation warnings (`moderation_warnings`, capped at `DB_MAX_MOD_WARNINGS`) so warnings survive restarts until dismissed.
+- `static const char *const DB_SCHEMA_V17 =` — v17: the generation number that exposes an older copy of the file (`db_guard.c`).
+- `if (version == 0 && db->origin == DB_ORIGIN_EXISTING) {` — Only a file that was not there before counts as created. A plaintext file can claim version 0, so it keeps `DB_ORIGIN_PLAINTEXT`.
 - `[DB_STMT_SET_READ_CURSOR] = "UPDATE channels SET last_read_message_id = ?2 WHERE id = ?1;",` — Part 14A: "Mark unread" and cursors synced from our other devices may move the cursor backward, so this one sets it exactly.
 - `[DB_STMT_PAGE_LATEST] = "SELECT * FROM (" DB_PAGE_COLUMNS` — Newest-first subqueries, re-sorted so callers always see ascending ids.
 - `[DB_STMT_SEARCH] =` — Part 10. Search walks the FTS index newest-first and stops at the limit, so a common word costs the same as a rare one.
@@ -155,6 +157,10 @@ Extracted code comments for `src/db/`, anchored by file and nearby symbol.
 - `ErrCode db_open(const char *path, DbContext **out_db);` — Opens (or creates) the database file, applies migrations and restricts the file to the current user (it holds the session token). Plaintext: used by tests and tools; the app uses db_open_encrypted.
 - `ErrCode db_open_encrypted(const char *path, const DbCipher *cipher, DbContext **out_db);` — Part 10: every page of the file, its WAL and its journal is sealed by `cipher`; temp files never touch the disk. A pre-Part-10 plaintext file at `path` is converted first (the original is left untouched on failure). ERR_CRYPTO: the file exists but this key cannot open it.
 - `ErrCode db_delete_files(const char *path);` — Removes the file and its -wal/-shm (a cache whose key is gone is useless; the hub resends history). Missing files are not an error.
+- `StrSlice db_file_path(const DbContext *db);` — The absolute path SQLite resolved, so a relative `--db` from two folders names two files.
+- `ErrCode db_is_older_copy(DbContext *db, uint64_t expected_generation, bool *out_is_older);` — Call before `db_advance_generation`, and only when a generation was recorded for this file. A file created by this open is never older; one converted from plaintext always is.
+- `ErrCode db_advance_generation(DbContext *db, uint64_t min_generation, uint64_t *out_generation);` — Sets the generation to one above both the stored value and `min_generation`. On return the value is on disk, so the caller may record it elsewhere.
+- `ErrCode db_set_aside_files(const char *path);` — Renames the closed database to `<path>.older-copy`, replacing an earlier one, and removes its -wal/-shm. Renamed rather than deleted because it may be a backup the user restored on purpose.
 - `ErrCode db_upsert_user(DbContext *db, uint64_t id, StrSlice name);` — --- Writes ---
 - `ErrCode db_upsert_dm(DbContext *db, uint64_t id, uint64_t peer_id);` — A direct-message channel with `peer_id` (our own id for notes to self).
 - `ErrCode db_insert_message(DbContext *db, const DbMessage *msg, int64_t received_at_ms,` — Duplicate ids are ignored (*out_is_new = false), never stored twice.
@@ -221,9 +227,15 @@ Extracted code comments for `src/db/`, anchored by file and nearby symbol.
 - `DB_STMT_UPSERT_BOOKMARK,` — Part 14B: bookmarks, reminders, scheduled drafts, personal sync metadata.
 - `DB_STMT_UPSERT_CHANNEL_PREFS,` — Part 15: channel notification settings and the Activity feed.
 - `CryptVfs *vfs;` — Part 10: NULL for a plaintext file. Freed after handle.
+- `DbOrigin origin;` — Where this open got the file from: already there, created now, or converted from plaintext.
 - `extern const char *const DB_SQL[DB_STMT_COUNT];` — SQL text for every statement (db.c), prepared once at open.
 - `ErrCode db_exec(DbContext *db, const char *sql);` — Only ever called with compile-time constant SQL.
 - `sqlite3_stmt *db_stmt(DbContext *db, DbStmt which);` — Reset + cleared bindings, ready to bind.
+
+## `db_guard.c`
+- **File overview:** Detects a database file replaced by an older copy. db/ keeps the counter and compares it; `app_storage.c` keeps the other copy in the keychain. Design: documentation/sender_keys.md ("Older copies of the file").
+- `ErrCode err = db_exec(db, "PRAGMA synchronous = FULL; PRAGMA fullfsync = ON;");` — The usual NORMAL mode may lose the last commits on power loss. The keychain would then be ahead of the file, and a healthy file would look like an older copy. `fullfsync` matters on macOS, where a plain fsync can stay in the drive's cache.
+- `ErrCode err = db_exec(db, "BEGIN IMMEDIATE;");` — Takes the write lock before reading, so two clients on one file never write the same generation.
 
 ## `db_notify.c`
 - **File overview:** Part 15 persistence: per-channel notification settings and the Activity feed. Local only, parameterized SQL only.
@@ -339,6 +351,7 @@ Extracted code comments for `src/db/`, anchored by file and nearby symbol.
 - `StoreReactionRow *reactions;` — Ascending by message id.
 - `ErrCode store_start(DbContext **db, StoreWakeFn wake_fn, void *wake_userdata, Store **out_sto...` — Takes ownership of *db (set to NULL on success).
 - `void store_stop(Store **store);` — Writes everything still queued, closes the database and joins the thread.
+- `void store_stop_and_take_db(Store **store, DbContext **out_db);` — Like `store_stop`, but hands the open database back, so the caller can write once more after the thread is gone. `*out_db` is NULL without a store.
 - `ErrCode store_set_profile(Store *store, const DbProfile *profile);` — Part 5.
 - `ErrCode store_set_peer_identity(Store *store, const DbPeerIdentity *peer);` — Part 9: peer E2EE identity & TOFU pin persistence.
 - `ErrCode store_request_page(Store *store, uint32_t request_id, uint64_t channel_id, DbPageKind...` — self_user_id marks reactions as "mine" in the result.

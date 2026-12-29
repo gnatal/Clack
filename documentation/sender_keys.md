@@ -287,12 +287,41 @@ readable to M. That is inherent to any group scheme.
   `VACUUM INTO 'file:<path>.enc-tmp?vfs=clack-crypt-…'` (after setting the
   reserve bytes on the source). The copy is then renamed over the original.
 
+### Older copies of the file
+
+Page encryption proves that a page is ours, not that it is recent. Putting back an
+older copy of the file would undo message deletions, forget which DM envelopes were
+already accepted, return to older sender chains and contact keys, and queue old unsent
+messages again. So each start checks the file's age.
+
+* **Two counters.** The `rollback_guard` table holds a generation number. The keychain
+  holds the last recorded one under service `app.clack.db.generation`, account
+  `user@host:port#<hash of the file path>`, so files opened with `--db` never affect each
+  other.
+* **When it rises.** On every open and every normal close, by `db_advance_generation`. The
+  database is written first, with a full disk sync, and the keychain second. A crash or
+  power loss in between leaves the file ahead of the keychain, which is accepted. It
+  cannot leave the file behind, so an ordinary crash is not mistaken for a rollback.
+* **The check.** A file whose generation is below the keychain's is an older copy. So is a
+  plaintext file once a generation is recorded, because anyone could have written it.
+  Copies made before this feature have generation 0 and are caught the same way.
+* **What happens.** The older file is renamed to `<path>.older-copy` (one is kept, still
+  encrypted), a new cache is filled from the hub, and a banner explains it. Drafts, unsent
+  messages and other data kept only on the device are not restored. The pinned server and
+  contact keys are learned again, as on a new device.
+* **Keychain errors.** If the recorded generation cannot be read, the account does not
+  open, as with the database key. If it cannot be written, the client logs a warning and
+  goes on. With `--no-keychain` there is nothing to check: the cache starts empty.
+
 ### Known limitations
 
 * WAL frame headers carry plaintext checksums and page numbers. The WAL exists only
   while the app runs and is checkpointed on close.
-* Rolling back the whole file (swapping in an older valid copy) is not detected,
-  since no external counter exists.
+* Rollback detection does not cover a copy that is made and restored within one session
+  that ended in a crash or a kill, before the next start: the counter did not change.
+* Deleting the database is not reported: the client starts with an empty cache. Deleting
+  the keychain entry turns off the check for the next start, and so does moving the file to
+  another path. Someone who can restore both the file and the keychain is not detected.
 * Plaintext blocks of a migrated legacy file are unlinked, not shredded.
 * A malicious hub can replay old SKDMs or envelopes, or drop them. It cannot
   forge them (signatures) or read them. A replayed SKDM for an epoch we already

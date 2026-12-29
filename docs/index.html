@@ -839,7 +839,8 @@
             ratchet only advances once a message's signature and tag check out.</li>
           <li><strong>Encrypted at rest.</strong> The local cache, including the search index, goes through an
             encrypting SQLite VFS: each 4&nbsp;KB page is sealed with XChaCha20-Poly1305 and bound to its file and
-            offset. The key lives in the OS keychain, and a tampered page fails to open.</li>
+            offset. The key lives in the OS keychain, and a tampered page fails to open. If the file is swapped for
+            an older copy, Clack notices on the next start.</li>
           <li><strong>Hardened VS Code theme importer.</strong> Custom <code>*-color-theme.json</code> files are
             capped at 512&nbsp;KiB, validated as UTF-8, parsed with a strict 32-level nesting bound, saved under
             sanitized alphanumeric IDs, and covered by a dedicated fuzz target (<code>fuzz_theme_json</code>).</li>

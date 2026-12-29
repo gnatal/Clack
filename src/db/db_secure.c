@@ -8,6 +8,7 @@
 #include "core/log.h"
 #include "db/db.h"
 #include "db/db_internal.h"
+#include "platform/plat_fs.h"
 
 #define DB_SECURE_TMP_SUFFIX ".enc-tmp"
 #define DB_SECURE_MAX_PATH   4096u
@@ -192,6 +193,7 @@ ErrCode db_open_encrypted(const char *path, const DbCipher *cipher, DbContext **
     ErrCode err = crypt_vfs_create(cipher, &db->vfs);
     if (err == ERR_OK && db_secure_is_plaintext(path)) {
         err = db_secure_migrate(path, db->vfs);
+        db->origin = DB_ORIGIN_PLAINTEXT;
     }
     if (err == ERR_OK) {
         err = db_secure_open_handle(db, path);
@@ -217,4 +219,18 @@ ErrCode db_delete_files(const char *path) {
     db_secure_unlink_quietly(wal);
     db_secure_unlink_quietly(shm);
     return ERR_OK;
+}
+
+ErrCode db_set_aside_files(const char *path) {
+    if (path == NULL || path[0] == '\0' || path[0] == ':') {
+        return ERR_INVALID_ARG;
+    }
+    char aside[DB_SECURE_MAX_PATH + 32u];
+    if (!db_secure_suffixed(aside, sizeof(aside), path, DB_SET_ASIDE_SUFFIX)) {
+        return ERR_INVALID_ARG;
+    }
+    if (plat_rename(path, aside) != 0) {
+        return ERR_IO;
+    }
+    return db_delete_files(path);
 }

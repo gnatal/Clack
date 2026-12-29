@@ -330,6 +330,37 @@ static void test_wal_replay_after_crash(void) {
     temp_db_remove(&t);
 }
 
+static void test_generation_orders_copies(void) {
+    TempDb t;
+    temp_db_init(&t, "guard.db");
+    PageCipherKey key;
+    DbCipher cipher = make_cipher(&key, 0x66);
+    DbContext *db = NULL;
+    uint64_t generation = 99;
+    bool is_older = true;
+    CHECK(db_open_encrypted(t.path, &cipher, &db) == ERR_OK);
+    CHECK(db_file_path(db).len > 0);
+    CHECK(db_get_generation(db, &generation) == ERR_OK && generation == 0);
+    CHECK(db_is_older_copy(db, 10, &is_older) == ERR_OK && !is_older);
+    db_close(&db);
+
+    CHECK(db_open_encrypted(t.path, &cipher, &db) == ERR_OK);
+    CHECK(db_is_older_copy(db, 1, &is_older) == ERR_OK && is_older);
+    CHECK(db_advance_generation(db, 0, &generation) == ERR_OK && generation == 1);
+    CHECK(db_advance_generation(db, 10, &generation) == ERR_OK && generation == 11);
+    CHECK(db_advance_generation(db, 3, &generation) == ERR_OK && generation == 12);
+    CHECK(db_advance_generation(db, (uint64_t)INT64_MAX, &generation) == ERR_LIMIT_REACHED);
+    db_close(&db);
+
+    CHECK(db_open_encrypted(t.path, &cipher, &db) == ERR_OK);
+    CHECK(db_get_generation(db, &generation) == ERR_OK && generation == 12);
+    CHECK(db_is_older_copy(db, 11, &is_older) == ERR_OK && !is_older);
+    CHECK(db_is_older_copy(db, 12, &is_older) == ERR_OK && !is_older);
+    CHECK(db_is_older_copy(db, 13, &is_older) == ERR_OK && is_older);
+    db_close(&db);
+    temp_db_remove(&t);
+}
+
 int main(void) {
     CHECK(crypto_init() == ERR_OK);
     RUN_TEST(test_no_plaintext_on_disk);
@@ -337,6 +368,7 @@ int main(void) {
     RUN_TEST(test_tampered_page_is_detected);
     RUN_TEST(test_wal_replay_after_crash);
     RUN_TEST(test_legacy_file_is_migrated);
+    RUN_TEST(test_generation_orders_copies);
     RUN_TEST(test_search_semantics);
     RUN_TEST(test_sender_keys_table);
     return test_finish("test_db_crypt");

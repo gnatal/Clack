@@ -290,6 +290,8 @@ typedef struct AppState {
   Transport *transport;
   Store *store;
   PageCipherKey db_key;
+  bool has_db_guard;
+  bool is_cache_replaced_notice_shown;
   void (*wake_fn)(void *userdata);
   void *wake_userdata;
   void (*on_send_command)(const NetCommand *cmd, void *userdata);

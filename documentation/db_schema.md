@@ -194,7 +194,7 @@ index sender_key_dist_by_recipient (recipient_id, id)
   recipient is still a member. Leaving or being kicked deletes the rows
   addressed to that user. See [sender_keys.md](sender_keys.md).
 
-## 2. Client: `src/db/db.c` (`user_version = 15`)
+## 2. Client: `src/db/db.c` (`user_version = 17`)
 
 ```
 ┌──────────────────┐   ┌───────────────────────────────┐   ┌──────────────────────┐
@@ -362,5 +362,15 @@ moderation_warnings   id INTEGER PRIMARY KEY, channel_id, message_id,
 * Holds undismissed admin moderation warnings (capped at 16 rows) so a warning
   received before a restart stays visible in the top banner until the user
   explicitly dismisses it.
+
+### Rollback guard (v16 → v17)
+
+```
+rollback_guard   id = 1, generation INTEGER
+```
+
+* `generation` rises on every open and normal close, and the OS keychain keeps the last
+  value. A file with a lower one is an older copy: see
+  [`sender_keys.md`](sender_keys.md#older-copies-of-the-file).
 
 A database with a `user_version` newer than the client knows is refused.

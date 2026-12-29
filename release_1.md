@@ -103,7 +103,7 @@ Follow [`documentation/release_checklist.md`](documentation/release_checklist.md
 ## 6. Security and storage limits
 
 - [x] Stop accepting unencrypted messages from people in named channels. Older clients and `loadgen` still send them.
-- [ ] Detect when the local database is replaced by an older copy.
+- [x] **Detect when the local database is replaced by an older copy.** The database and the OS keychain both hold a generation number that rises on every open and close. An older file is set aside, a banner says so, and history loads again from the server. Tested on macOS with an in-memory keychain; see [`documentation/sender_keys.md`](documentation/sender_keys.md#older-copies-of-the-file).
 - [ ] Direct calls over IPv6. They work today, but only through the server's relay.
 
 ## 7. Enterprise self-hosting

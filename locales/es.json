@@ -256,6 +256,7 @@
     "That reset code is wrong, used or expired. Ask for a new one.": "Ese código de restablecimiento es incorrecto, ya se usó o ha caducado. Pide uno nuevo.",
     "The app and this server can read what you send with a command.": "La aplicación y este servidor pueden leer lo que envías con un comando.",
     "The keys did not arrive intact. Try linking again.": "Las claves no llegaron intactas. Intenta vincular de nuevo.",
+    "The message history on this device was replaced by an older copy. Clack set that copy aside and is loading your messages from the server again. Drafts and unsent messages may be missing.": "El historial de mensajes de este dispositivo se reemplazó por una copia más antigua. Clack ha apartado esa copia y está cargando de nuevo tus mensajes desde el servidor. Es posible que falten borradores y mensajes sin enviar.",
     "The server cannot take more accounts.": "El servidor no admite más cuentas.",
     "The server is busy with another request from you. Try again.": "El servidor está ocupado con otra solicitud tuya. Vuelve a intentarlo.",
     "The server refused the request.": "El servidor rechazó la solicitud.",

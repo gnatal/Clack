@@ -461,7 +461,7 @@ target_include_directories(clack_media SYSTEM PRIVATE
 clack_strict(clack_media)
 endif()
 
-add_library(clack_db STATIC src/db/db.c src/db/db_secure.c src/db/db_search.c src/db/search_query.c src/db/db_pins.c src/db/db_productivity.c src/db/db_notify.c src/db/crypt_vfs.c src/db/store.c)
+add_library(clack_db STATIC src/db/db.c src/db/db_secure.c src/db/db_guard.c src/db/db_search.c src/db/search_query.c src/db/db_pins.c src/db/db_productivity.c src/db/db_notify.c src/db/crypt_vfs.c src/db/store.c)
 target_link_libraries(clack_db PUBLIC clack_core clack_platform PRIVATE SQLite3::SQLite3)
 clack_strict(clack_db)
 
@@ -771,6 +771,7 @@ add_executable(clack
     src/ui/components/panels/side_panel.c
     src/ui/components/navigation/moderation_banner.c
     src/ui/components/navigation/server_key_banner.c
+    src/ui/components/navigation/cache_replaced_banner.c
     src/ui/components/navigation/sidebar.c
     src/ui/components/chat/thread_panel.c
     src/ui/components/panels/pins_panel.c
@@ -838,7 +839,7 @@ clack_test(test_crypto     tests/unit/test_crypto.c     clack_crypto)
 clack_test(test_e2ee       tests/unit/test_e2ee.c       clack_crypto clack_net clack_db clack_ui_logic PkgConfig::SODIUM)
 clack_test(test_sender_keys tests/unit/test_sender_keys.c clack_crypto)
 # The app layer is not a library: reuse the client's own objects, minus the entry point.
-set(CLACK_APP_TESTS test_dm_replay test_auth_refused test_key_change test_moderation_warning test_attachment_errors test_reminder_restore test_unreads_view test_plain_client test_clicks test_canvas_sync)
+set(CLACK_APP_TESTS test_dm_replay test_auth_refused test_key_change test_moderation_warning test_cache_rollback test_attachment_errors test_reminder_restore test_unreads_view test_plain_client test_clicks test_canvas_sync)
 if(NOT WIN32 AND NOT CLACK_CLIENT_ONLY)
     list(APPEND CLACK_APP_TESTS test_huddle_calls)
 endif()

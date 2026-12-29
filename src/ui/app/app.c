@@ -1064,8 +1064,7 @@ void app_shutdown(AppState *state) {
     transport_stop(&state->transport);
     app_profile_shutdown(state);
     app_media_shutdown(state);
-    store_stop(&state->store);
-    crypto_wipe(&state->db_key, sizeof(state->db_key));
+    app_storage_close(state);
     app_emoji_shutdown(state);
     app_group_shutdown(state);
     app_e2ee_shutdown(state);

@@ -74,6 +74,7 @@ typedef struct {
 
 ErrCode store_start(DbContext **db, StoreWakeFn wake_fn, void *wake_userdata, Store **out_store);
 void store_stop(Store **store);
+void store_stop_and_take_db(Store **store, DbContext **out_db);
 
 ErrCode store_upsert_user(Store *store, uint64_t id, StrSlice name);
 ErrCode store_upsert_channel(Store *store, uint64_t id, StrSlice name);

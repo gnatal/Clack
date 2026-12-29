@@ -16,6 +16,13 @@ Extracted code comments for `tests/integration/`, anchored by file and nearby sy
 - `static void test_no_keychain_notice_in_ui(SDL_Renderer *renderer) {` — Verifies that the welcome screen (wide and narrow, sign-in and register) and the Account settings tab render `app_auth_ephemeral_cache_notice` whenever `--no-keychain` is active (or no OS keychain is available), omit it when the keychain is used, and produce zero Clay layout errors.
 - `static void test_no_keychain_starts_with_empty_cache(void) {` — Opens a `--no-keychain` encrypted local database twice at the same path and verifies the second launch replaces the unreadable cache with a fresh empty one.
 
+## `test_cache_rollback.c`
+- **File overview:** The local database replaced by an older copy, run through the client's real open and close. The file defines the `keychain_*` functions itself, so the linker never takes the real backend and no test touches the user's keychain.
+- `static uint32_t run_session(Fixture *f, uint64_t new_message_id) {` — One launch: open, count the stored messages, optionally add one, close. Returns the count found at open; the notice flag is put back after the close for the caller to check.
+- `static void test_normal_restarts_keep_history(void) {` — Includes a session that ends without the closing step, like a crash: it must not be reported.
+- `static void test_copies_without_a_generation_are_older(void) {` — A plaintext file with a forged high generation is still refused.
+- `static void test_deleted_file_starts_over_quietly(void) {` — Deleting the file resets nothing in the keychain, so a copy from before the deletion is still caught.
+
 ## `test_key_change.c`
 - **File overview:** A DM contact's key changes, run through the client's real handlers. Send must keep the draft and show the reason, the Forward and Snippet dialogs must stay open with it, and accepting the key must release queued messages. The transport is started but never connected: its queue only has to accept the commands.
 
