@@ -17,6 +17,7 @@ typedef enum {
     APP_PICK_EMOTE = 3,
     APP_PICK_AVATAR = 4,
     APP_PICK_THEME = 5,
+    APP_PICK_CAPTIONS_MODEL = 6,
 } AppPickKind;
 
 typedef struct {
@@ -873,6 +874,16 @@ void app_media_pick_theme_file(AppState *state) {
                            false);
 }
 
+void app_media_pick_captions_model(AppState *state) {
+    AppPick *pick = app_media_new_pick(state, APP_PICK_CAPTIONS_MODEL);
+    if (pick == NULL) {
+        return;
+    }
+    static const SDL_DialogFileFilter filters[] = {{"Whisper model (ggml)", "bin"}};
+    SDL_ShowOpenFileDialog(app_media_dialog_done, pick, SDL_GetRenderWindow(state->renderer), filters, 1, NULL,
+                           false);
+}
+
 static void app_media_prepare_emote(AppState *state, const AppPick *pick) {
     MediaJob job = {0};
     job.type = MEDIA_JOB_PREPARE_EMOTE;
@@ -1006,6 +1017,8 @@ void app_media_on_user_event(AppState *state, const SDL_Event *event) {
         if (has_path) {
             app_prefs_import_theme_file(state, pick->paths[0]);
         }
+    } else if (has_path && pick->kind == APP_PICK_CAPTIONS_MODEL) {
+        app_captions_set_model(state, pick->paths[0]);
     } else if (has_path && pick->kind == APP_PICK_SAVE) {
         MediaJob job = {0};
         job.type = MEDIA_JOB_EXPORT;

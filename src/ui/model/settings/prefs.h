@@ -21,6 +21,7 @@
 #define UI_IDLE_MINUTES_MAX     240u
 #define UI_DEVICE_NAME_MAX      96u
 #define UI_CALENDAR_PATH_MAX    256u
+#define UI_CAPTIONS_MODEL_MAX   512u
 #define UI_UPDATE_URL_MAX       256u
 #define UI_LANGUAGE_MAX         16u
 
@@ -55,6 +56,7 @@ typedef struct {
     char default_camera[UI_DEVICE_NAME_MAX];
     bool call_background_blur;
     bool call_live_captions;
+    char captions_model_path[UI_CAPTIONS_MODEL_MAX];
     bool calendar_auto_status;
     char calendar_ics_path[UI_CALENDAR_PATH_MAX];
     bool update_checks;

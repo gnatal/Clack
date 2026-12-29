@@ -357,6 +357,11 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 - `p.data.huddle_state.state_flags = 0x80u;` — Unknown flag bit.
 - `memset(&p, 0, sizeof(p));` — PACKET_HUDDLE_PARTICIPANTS round-trip with 3 members
 
+## `test_captions.c`
+- **File overview:** The helper runner (large data both ways, truncation, exit codes, timeout, cancel), program lookup, transcript clean-up, and how the engine cuts speech into clips. Shell scripts stand in for `whisper-cli`.
+- `strcmp(result.text, "80044") == 0` — The script answers with the size of the WAV it got: 125 frames of 640 bytes and a 44-byte header. This shows where a clip was cut.
+- `write_program("whisper", "exec sleep 30", program, sizeof(program));` — Destroying the engine must not wait for a stuck run. Also overfills the clip queue and the speaker slots.
+
 ## `test_huddle_media.c`
 - **File overview:** Three `HuddleMedia` peers without network or hardware: two people heard at once, the active speaker, camera and screen frames, stale pictures, broken packets, rate-limited keyframe requests, a removed peer, and the starter's key surviving the hub's id.
 

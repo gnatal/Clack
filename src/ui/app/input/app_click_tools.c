@@ -48,6 +48,7 @@ bool app_click_huddle(AppState *state, const UiHit *hit) {
     case UI_HIT_HUDDLE_RECORD:         app_huddle_toggle_recording(state); break;
     case UI_HIT_HUDDLE_BLUR:           app_huddle_toggle_blur(state); break;
     case UI_HIT_HUDDLE_CAPTIONS:       app_huddle_toggle_captions(state); break;
+    case UI_HIT_CAPTIONS_MODEL:        app_media_pick_captions_model(state); break;
     case UI_HIT_HUDDLE_THREAD:         app_huddle_open_thread(state); break;
     case UI_HIT_HUDDLE_LEAVE:          app_huddle_leave(state); break;
     default: return false;

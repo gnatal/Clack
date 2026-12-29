@@ -1,5 +1,7 @@
 #include "ui/components/settings/settings_internal.h"
 
+#include <string.h>
+
 #include "core/i18n.h"
 #include "ui/components/dialogs/modals.h"
 #include "ui/render/view.h"
@@ -40,6 +42,17 @@ static void settings_device_list(const char *heading, const char *id_prefix,
     }
 }
 
+static void settings_captions_model(const AppState *state, Arena *frame) {
+    const char *path = state->prefs.captions_model_path;
+    const char *slash = strrchr(path, '/');
+    settings_small(str_from_cstr(TR("Captions what others say in a huddle. Needs whisper-cli (whisper.cpp) and a speech model.")),
+                   THEME_TEXT_DIM);
+    settings_small(path[0] == '\0' ? str_from_cstr(TR("No speech model chosen."))
+                                   : ui_frame_format(frame, TR("Speech model: %s"), slash != NULL ? slash + 1 : path),
+                   THEME_TEXT);
+    settings_action(SETTINGS_CAPTIONS_MODEL_ID, UI_ICON_PLUS, str_from_cstr(TR("Choose speech model...")), frame);
+}
+
 void settings_tab_devices(const AppState *state, Arena *frame) {
     settings_heading(TR("Audio & Video Devices"));
     settings_small(str_from_cstr(TR("Select default call hardware and IP privacy mode.")), THEME_TEXT_DIM);
@@ -75,6 +88,7 @@ void settings_tab_devices(const AppState *state, Arena *frame) {
         .is_on = state->prefs.call_live_captions,
     };
     settings_toggle(&captions);
+    settings_captions_model(state, frame);
 
     if (state->huddle.calendar_loaded && state->huddle.calendar.count > 0) {
         settings_small(ui_frame_format(frame, TR("Calendar (.ics): %u meeting(s) loaded"),

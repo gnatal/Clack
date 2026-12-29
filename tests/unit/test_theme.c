@@ -198,6 +198,8 @@ static void test_prefs_round_trip(void) {
     p.zoom_pct = 120u;
     p.density = UI_DENSITY_COMPACT;
     p.reduced_motion = true;
+    p.call_live_captions = true;
+    snprintf(p.captions_model_path, sizeof(p.captions_model_path), "%s", "/models/ggml-base.en.bin");
 
     char buf[PREFS_MAX_BYTES];
     size_t len = 0;
@@ -209,6 +211,8 @@ static void test_prefs_round_trip(void) {
     CHECK(parsed.zoom_pct == 120u);
     CHECK(parsed.density == UI_DENSITY_COMPACT);
     CHECK(parsed.reduced_motion);
+    CHECK(parsed.call_live_captions);
+    CHECK(strcmp(parsed.captions_model_path, "/models/ggml-base.en.bin") == 0);
 
     CHECK(ui_prefs_parse(str_from_cstr("{\"theme\":\"monokai\",\"zoom_pct\":999}"), &parsed));
     CHECK(strcmp(parsed.theme_id, "monokai") == 0);

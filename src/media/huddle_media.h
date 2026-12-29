@@ -9,6 +9,7 @@
 #include "core/str.h"
 #include "crypto/media_crypto.h"
 #include "media/call_dsp.h"
+#include "media/caption_engine.h"
 
 typedef struct HuddleMedia HuddleMedia;
 
@@ -44,6 +45,7 @@ bool huddle_media_copy_frame(HuddleMedia *media, uint64_t user_id, uint32_t last
 ErrCode huddle_media_seal(HuddleMedia *media, uint8_t flags, ByteSlice plain, uint8_t *out, size_t out_cap,
                           size_t *out_len);
 ErrCode huddle_media_receive(HuddleMedia *media, ByteSlice datagram, int64_t now_ms, HuddleReceived *out);
+void huddle_media_set_captions(HuddleMedia *media, CaptionEngine *captions);
 bool huddle_media_mix(HuddleMedia *media, int64_t now_ms, int16_t out_pcm[CALL_AUDIO_FRAME_SAMPLES]);
 
 #endif

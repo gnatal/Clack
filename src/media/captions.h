@@ -1,6 +1,7 @@
 #ifndef CLACK_MEDIA_CAPTIONS_H
 #define CLACK_MEDIA_CAPTIONS_H
 
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -9,7 +10,7 @@
 #include "core/str.h"
 
 #define CAPTIONS_MAX_LINES      6u
-#define CAPTIONS_LINE_BYTES     160u
+#define CAPTIONS_LINE_BYTES     320u
 #define CAPTIONS_SPEAKER_BYTES  40u
 #define CAPTIONS_EXPIRE_MS      8000
 
@@ -29,13 +30,20 @@ typedef struct {
 void captions_init(CaptionBuffer *buf);
 void captions_clear(CaptionBuffer *buf);
 ErrCode captions_push(CaptionBuffer *buf, StrSlice speaker, StrSlice text, int64_t now_ms);
-void captions_prune(CaptionBuffer *buf, int64_t now_ms);
+bool captions_prune(CaptionBuffer *buf, int64_t now_ms);
 
-#define CAPTIONS_MAX_PCM_SAMPLES (48000u * 30u)
+#define CAPTIONS_SAMPLE_RATE     16000u
+#define CAPTIONS_MAX_PCM_SAMPLES (CAPTIONS_SAMPLE_RATE * 30u)
+#define CAPTIONS_PROGRAM         "whisper-cli"
+#define CAPTIONS_PATH_BYTES      512u
 
-ErrCode captions_transcribe_wav_file(const char *whisper_bin, const char *model_path, const char *wav_path,
-                                     char *out_text, size_t out_cap);
-ErrCode captions_transcribe_pcm_s16(const char *whisper_bin, const char *model_path, const int16_t *pcm,
-                                    size_t sample_count, uint32_t sample_rate, char *out_text, size_t out_cap);
+typedef struct {
+    const char *whisper_bin;
+    const char *model_path;
+    const atomic_bool *should_cancel;
+} CaptionTranscriber;
+
+ErrCode captions_transcribe_pcm_s16(const CaptionTranscriber *transcriber, const int16_t *pcm, size_t sample_count,
+                                    char *out_text, size_t out_cap);
 
 #endif

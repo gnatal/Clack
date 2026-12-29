@@ -1,5 +1,6 @@
 #include "ui/components/panels/call_bar.h"
 
+#include "platform/plat_paths.h"
 #include "ui/render/clay_util.h"
 #include "ui/components/widgets/avatar.h"
 #include "ui/components/widgets/icon.h"
@@ -11,6 +12,7 @@
 #define CALL_SCREEN_MIN_WIDTH 240.0f
 #define CALL_SCREEN_MAX_WIDTH 640.0f
 #define HUDDLE_MAX_TILES 6u
+#define HUDDLE_CAPTION_LINES 3u
 
 _Static_assert(UI_INK_MAX_POINTS == ANNOTATE_MAX_POINTS, "a drawn stroke must fit one ink stroke");
 
@@ -465,6 +467,58 @@ static void huddle_media_status(const AppHuddle *h) {
               h->has_media_failed ? THEME_TEXT_ON_ACCENT : THEME_TEXT_DIM);
 }
 
+static const char *huddle_captions_hint(AppCaptionStatus status) {
+    switch (status) {
+    case APP_CAPTIONS_IDLE:       return "Live captions start when the sound connects.";
+    case APP_CAPTIONS_LISTENING:  return "Live captions (on this device): listening...";
+    case APP_CAPTIONS_NO_PROGRAM:
+        if (plat_current_os() == PLAT_OS_WINDOWS) {
+            return "Live captions are not available on Windows yet.";
+        }
+        return "Live captions need whisper-cli. Install whisper.cpp, then turn captions off and on.";
+    case APP_CAPTIONS_NO_MODEL:   return "Live captions need a speech model (a ggml .bin file).";
+    case APP_CAPTIONS_FAILED:     return "whisper-cli could not read the speech. Try another speech model.";
+    }
+    return "";
+}
+
+static void huddle_caption_text(StrSlice text, Clay_Color color) {
+    CLAY_TEXT(clay_str(text), CLAY_TEXT_CONFIG({
+        .fontId = FONT_ID_SMALL,
+        .fontSize = FONT_SIZE_SMALL,
+        .textColor = color,
+        .wrapMode = CLAY_TEXT_WRAP_WORDS,
+    }));
+}
+
+static void huddle_captions_panel(const AppHuddle *h, Arena *frame) {
+    bool is_model_problem = h->caption_status == APP_CAPTIONS_NO_MODEL || h->caption_status == APP_CAPTIONS_FAILED;
+    CLAY({
+        .layout = {
+            .sizing = {.width = CLAY_SIZING_GROW(0)},
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            .padding = {THEME_PAD_M, THEME_PAD_M, 5, 5},
+            .childGap = 2,
+        },
+        .backgroundColor = THEME_PANEL,
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+    }) {
+        uint32_t count = h->captions.count;
+        uint32_t first = (count > HUDDLE_CAPTION_LINES) ? count - HUDDLE_CAPTION_LINES : 0u;
+        for (uint32_t i = first; i < count; i++) {
+            const CaptionLine *line = &h->captions.lines[i];
+            huddle_caption_text(ui_frame_format(frame, "%s: %s", line->speaker, line->text), THEME_TEXT);
+        }
+        if (count == 0 || is_model_problem) {
+            huddle_caption_text(str_from_cstr(huddle_captions_hint(h->caption_status)), THEME_TEXT_DIM);
+        }
+        if (is_model_problem) {
+            call_action_icon(HUDDLE_BAR_CAPTIONS_MODEL_ID, UI_ICON_PLUS, "Choose speech model", NULL, false, false,
+                             frame);
+        }
+    }
+}
+
 static void huddle_panel_active(const AppState *state, Arena *frame) {
     const AppHuddle *h = &state->huddle;
     const AppHuddleRoom *room = app_huddle_find_channel(state, h->channel_id);
@@ -530,37 +584,7 @@ static void huddle_panel_active(const AppState *state, Arena *frame) {
         }
 
         if (h->captions.enabled) {
-            CLAY({
-                .layout = {
-                    .sizing = {.width = CLAY_SIZING_GROW(0)},
-                    .layoutDirection = CLAY_TOP_TO_BOTTOM,
-                    .padding = {THEME_PAD_M, THEME_PAD_M, 5, 5},
-                    .childGap = 2,
-                },
-                .backgroundColor = THEME_PANEL,
-                .cornerRadius = CLAY_CORNER_RADIUS(6),
-            }) {
-                if (h->captions.count == 0) {
-                    CLAY_TEXT(CLAY_STRING("Live Captions (on-device): listening..."),
-                              CLAY_TEXT_CONFIG({
-                                  .fontId = FONT_ID_SMALL,
-                                  .fontSize = FONT_SIZE_SMALL,
-                                  .textColor = THEME_TEXT_DIM,
-                                  .wrapMode = CLAY_TEXT_WRAP_NONE,
-                              }));
-                } else {
-                    const CaptionLine *last = &h->captions.lines[h->captions.count - 1u];
-                    StrSlice line = (last->speaker[0] != '\0')
-                                        ? ui_frame_format(frame, "%s: %s", last->speaker, last->text)
-                                        : str_from_cstr(last->text);
-                    CLAY_TEXT(clay_str(line), CLAY_TEXT_CONFIG({
-                        .fontId = FONT_ID_SMALL,
-                        .fontSize = FONT_SIZE_SMALL,
-                        .textColor = THEME_TEXT,
-                        .wrapMode = CLAY_TEXT_WRAP_WORDS,
-                    }));
-                }
-            }
+            huddle_captions_panel(h, frame);
         }
 
         CLAY({

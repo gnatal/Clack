@@ -193,5 +193,6 @@ A huddle uses the same `CallEngine` as a 1:1 call, started with `call_engine_sta
 - **Sound:** each participant has a jitter buffer and an Opus decoder. Every 20 ms one frame from each is added up, clipped to 16 bits and played. The loudest recent participant is the active speaker.
 - **Video:** each participant has a VP8 decoder and a last frame. `MEDIA_FLAG_SCREEN` tells a shared screen from a camera. A picture with no new frame for 3 seconds is hidden.
 - **Keyframes:** a receiver asks for one after a lost or undecodable frame, and a sender answers, each at most once per 500 ms. A sender also makes one when membership changes.
+- **Captions:** when they are on, each participant's decoded sound also goes to a `CaptionEngine`. See [screen_sharing.md](screen_sharing.md#live-captions-huddles).
 - **One conversation at a time:** joining a huddle ends a 1:1 call, and starting or accepting a call leaves the huddle. An incoming call still rings during a huddle.
 - **If the relay cannot be reached:** the huddle panel says that there is no sound.

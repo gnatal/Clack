@@ -70,11 +70,13 @@ void app_huddle_media_start(AppState *state) {
         h->self_flags = 0;
         app_huddle_sync_flags(state, (uint8_t)PROTO_HUDDLE_MUTED);
     }
+    app_captions_start(state);
 }
 
 void app_huddle_media_stop(AppState *state) {
     AppHuddle *h = &state->huddle;
     call_engine_stop(h->engine);
+    app_captions_stop(state);
     h->is_media_running = false;
     h->has_media_failed = false;
     h->self_flags &= (uint8_t)PROTO_HUDDLE_MUTED;
@@ -191,4 +193,5 @@ void app_huddle_drain(AppState *state) {
     for (uint8_t i = 0; i < room->count; i++) {
         huddle_update_video(state, &room->members[i]);
     }
+    app_captions_drain(state);
 }

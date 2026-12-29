@@ -31,6 +31,11 @@ Calls and huddles.
 - `ErrCode app_call_init(AppState *state, AppWakeFn wake_fn, void *wake_userdata);` — Calls (app_call.c, Part 6): voice/video state, signaling, devices, hot-plug.
 - `void app_huddle_init(AppState *state);` — Group Huddles, Screen Sharing & Call Polish (app_huddle.c, Part 19).
 
+## `app_captions.c`
+- **File overview:** Live captions in a huddle: starts and stops the `CaptionEngine` with the huddle's media, names the speakers and expires old lines.
+- `void app_captions_start(AppState *state) {` — Safe to call any time; it restarts. Runs when media starts, captions are toggled or a model is chosen, so installing `whisper-cli` and toggling is enough.
+- `huddle_media_set_captions(h->media, NULL);` — Detach before destroying: the call thread may be pushing sound.
+
 ## `app_huddle.c`
 - `if (ics_path != state->prefs.calendar_ics_path) {` — `app_huddle_init` reloads the saved path by passing the pref itself; copying it onto itself with `snprintf` is undefined.
 - **File overview:** Group Huddles, Screen Sharing, Local Recording, On-Device Captions & Calendar Integration controller (Part 19).

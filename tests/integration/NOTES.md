@@ -537,7 +537,8 @@ Extracted code comments for `tests/integration/`, anchored by file and nearby sy
 - **File overview:** The app layer against a fake hub that stores, loses or echoes DOC_OPs: offline edits, a channel switch before reconnecting (with and without a member leaving), sends and key shares lost with the connection, resending, canvases over the editor's size, archived channels. The hub's log is replayed with the document keys to see what other members read.
 
 ## `test_huddle_calls.c`
-- **File overview:** Two real client states and engines in a huddle on a live hub. SDL's disk audio driver plays a file as the microphone. Checks that the joiner hears the starter, that the recording holds sound, that a shared screen reaches a texture, and that leaving and a refused join clean up.
+- **File overview:** Two real client states and engines in a huddle on a live hub. SDL's disk audio driver plays a file as the microphone. Checks that the joiner hears the starter, that the recording holds sound, that captions show the starter's name and text, that a shared screen reaches a texture, and that leaving and a refused join clean up.
+- `static void check_captions(Client *alice, Client *bob, const char *dir) {` — A script named `whisper-cli`, first in PATH, answers with fixed text. Also covers a missing model, a failing program and turning captions off.
 - `static void write_pulsing_tone(const char *path) {` — The noise suppressor removes a steady tone, so the tone goes on and off.
 - `static void send_screen_as(Client *client, uint16_t relay_port) {` — Screen capture needs an OS permission, so this sends one encoded frame with the client's own keys and token after its engine stopped.
 

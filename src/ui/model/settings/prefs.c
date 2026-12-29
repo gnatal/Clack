@@ -205,6 +205,10 @@ static bool prefs_parse_notify_key(StrSlice k, StrSlice json, size_t *pos, UiPre
     if (str_equals(k, str_from_cstr("call_live_captions"))) {
         return prefs_read_flag(json.ptr, json.len, pos, &prefs->call_live_captions);
     }
+    if (str_equals(k, str_from_cstr("captions_model_path"))) {
+        return prefs_read_string(json.ptr, json.len, pos, prefs->captions_model_path,
+                                 sizeof(prefs->captions_model_path));
+    }
     if (str_equals(k, str_from_cstr("calendar_auto_status"))) {
         return prefs_read_flag(json.ptr, json.len, pos, &prefs->calendar_auto_status);
     }
@@ -408,12 +412,14 @@ ErrCode ui_prefs_format(const UiPrefs *prefs, char *out, size_t cap, size_t *out
     char safe_ics[UI_CALENDAR_PATH_MAX];
     char safe_update_url[UI_UPDATE_URL_MAX];
     char safe_language[UI_LANGUAGE_MAX];
-    const char *raw_strs[6] = {prefs->default_mic, prefs->default_speaker, prefs->default_camera,
-                               prefs->calendar_ics_path, prefs->update_url, prefs->language};
-    char *dst_strs[6] = {safe_mic, safe_spk, safe_cam, safe_ics, safe_update_url, safe_language};
-    size_t dst_caps[6] = {sizeof(safe_mic), sizeof(safe_spk), sizeof(safe_cam), sizeof(safe_ics),
-                          sizeof(safe_update_url), sizeof(safe_language)};
-    for (int s = 0; s < 6; s++) {
+    char safe_model[UI_CAPTIONS_MODEL_MAX];
+    const char *raw_strs[7] = {prefs->default_mic, prefs->default_speaker, prefs->default_camera,
+                               prefs->calendar_ics_path, prefs->update_url, prefs->language,
+                               prefs->captions_model_path};
+    char *dst_strs[7] = {safe_mic, safe_spk, safe_cam, safe_ics, safe_update_url, safe_language, safe_model};
+    size_t dst_caps[7] = {sizeof(safe_mic), sizeof(safe_spk), sizeof(safe_cam), sizeof(safe_ics),
+                          sizeof(safe_update_url), sizeof(safe_language), sizeof(safe_model)};
+    for (int s = 0; s < 7; s++) {
         size_t o = 0;
         for (size_t i = 0; raw_strs[s][i] != '\0' && o + 1 < dst_caps[s]; i++) {
             unsigned char uc = (unsigned char)raw_strs[s][i];
@@ -452,6 +458,7 @@ ErrCode ui_prefs_format(const UiPrefs *prefs, char *out, size_t cap, size_t *out
                            "  \"default_camera\": \"%s\",\n"
                            "  \"call_background_blur\": %s,\n"
                            "  \"call_live_captions\": %s,\n"
+                           "  \"captions_model_path\": \"%s\",\n"
                            "  \"calendar_auto_status\": %s,\n"
                            "  \"calendar_ics_path\": \"%s\",\n"
                            "  \"update_checks\": %s,\n"
@@ -471,7 +478,7 @@ ErrCode ui_prefs_format(const UiPrefs *prefs, char *out, size_t cap, size_t *out
                            (unsigned)prefs->dnd_until_s, (unsigned)prefs->idle_minutes, safe_keywords,
                            safe_mic, safe_spk, safe_cam,
                            prefs->call_background_blur ? "true" : "false",
-                           prefs->call_live_captions ? "true" : "false",
+                           prefs->call_live_captions ? "true" : "false", safe_model,
                            prefs->calendar_auto_status ? "true" : "false", safe_ics,
                            prefs->update_checks ? "true" : "false", safe_update_url, safe_language);
     if (written <= 0 || (size_t)written >= cap) {

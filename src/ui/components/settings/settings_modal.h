@@ -20,6 +20,7 @@
 #define SETTINGS_INVITE_LINK_ID     "SettingsInviteLink"
 #define SETTINGS_CALL_BLUR_ID       "SettingsCallBlur"
 #define SETTINGS_CALL_CAPTIONS_ID   "SettingsCallCaptions"
+#define SETTINGS_CAPTIONS_MODEL_ID  "SettingsCaptionsModel"
 #define POLISH_ACTION_ID            "PolishAction"
 
 void settings_modal_panel(const AppState *state, Arena *frame);

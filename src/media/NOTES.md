@@ -179,15 +179,28 @@ Extracted code comments for `src/media/`, anchored by file and nearby symbol.
 - `uint64_t frag_mask;` — Supports up to 64 fragments.
 - `bool call_video_reasm_push(CallVideoReasm *r, uint32_t frame_id, uint16_t frag_idx,` — Pushes one fragment. Returns true when a complete frame is assembled into `out_frame` (out_cap >= CALL_VIDEO_MAX_FRAME_BYTES). Sets *out_dropped_prev true if an incomplete older frame had to be abandoned (caller should request a keyframe).
 
+## `caption_engine.c`
+- **File overview:** Cuts each speaker's sound into clips and transcribes them on one thread, so a slow `whisper-cli` never delays the call. `lock` guards everything except `whisper_bin` and `model_path`, which never change.
+- `#define CAPTION_VOICE_LEVEL       0.08f` — On silence whisper invents words such as "you", so only sound at the level the call bar counts as speaking starts a clip.
+- `#define CAPTION_PADDED_FRAMES` — Whisper gives poor text or none for clips under a second. The clip buffer is zeroed, so padding is just a longer length.
+- `static CaptionClip *caption_start_speaking(` — Memory is held only while someone speaks (192 KB each). The buffer moves to the queue with the clip, which frees the slot for anyone.
+- `clip_free(&e->clips[0]);` — In `caption_queue_clip`: drops the oldest clip when whisper is too slow. A late caption is worth less than a current one.
+
+## `caption_engine.h`
+- `void caption_engine_push(CaptionEngine *engine, uint64_t speaker_id, const int16_t *frame);` — One 20 ms frame (`CALL_AUDIO_FRAME_SAMPLES`), or NULL for silence. Call it for every tick, silent ones too: silence is what ends a clip. Never blocks on whisper.
+- `void caption_engine_end_speaker(CaptionEngine *engine, uint64_t speaker_id);` — For someone who left mid-sentence: no more silence will come to end their clip.
+- `void caption_engine_destroy(CaptionEngine **engine);` — Kills a running `whisper-cli`, so it returns within a few tens of milliseconds.
+
 ## `captions.c`
 - `while (w > 0 && !utf8_is_valid(dst, w)) {` — Ensure we didn't split a multibyte UTF-8 sequence on truncation.
-- `static bool captions_path_is_safe(const char *path) {` — Part 20: Local whisper-cli subprocess runner (no shell, strictly on-device)
-- `bool done = false;` — Bounded wait up to 15 seconds for on-device transcription.
+- `static bool captions_path_is_safe(const char *path) {` — A path starting with `-` would be read as an option.
+- `static bool captions_is_sound_note(StrSlice text) {` — Whisper describes sounds that are not speech: `[BLANK_AUDIO]`, `(music)`.
+- `const char *argv[] = {transcriber->whisper_bin,` — No shell. `-f -` reads the WAV from stdin, so call audio never touches the disk. `-of captions` without an output format writes no file, but it is needed: in newer versions `-f -` alone implies `-of -`, which prints no text. `-l auto` is ignored by English-only models.
 
 ## `captions.h`
-- `#define CAPTIONS_MAX_LINES      6u` — Opt-in on-device live captions buffer (Part 19). Strictly off by default; zero audio ever leaves the device to any cloud API. Stores a bounded rolling window of recent locally transcribed lines.
-- `#define CAPTIONS_MAX_PCM_SAMPLES (48000u * 30u)` — Part 20: opt-in on-device whisper-cli subprocess runner (uses plat_spawn with an explicit argv array; never invokes a shell). Transcribes a local 16-bit mono PCM buffer or WAV file strictly on-device.
-- `#define CAPTIONS_MAX_PCM_SAMPLES (48000u * 30u)` — At most 30 seconds per clip.
+- `#define CAPTIONS_MAX_LINES      6u` — Opt-in on-device live captions buffer (Part 19). Off by default; audio never leaves the device. Stores a bounded rolling window of recent lines.
+- `bool captions_prune(CaptionBuffer *buf, int64_t now_ms);` — True when a line expired, so the caller redraws.
+- `#define CAPTIONS_MAX_PCM_SAMPLES (CAPTIONS_SAMPLE_RATE * 30u)` — At most 30 seconds per clip.
 
 ## `decode.c`
 - `#define DECODE_MAX_PACKETS 600` — A video whose first picture is not decoded within this many packets is treated as broken (bounds the work a hostile file can cause).
@@ -339,6 +352,7 @@ Extracted code comments for `src/media/`, anchored by file and nearby symbol.
 - `bool is_leaving;` — The UI thread wipes the key at once but cannot free a decoder that the call thread may be using, so the call thread frees it on its next pass.
 - `if (needs_keyframe && now_ms - m->keyframe_asked_ms >= HUDDLE_KEYFRAME_GAP_MS) {` — Broken frames from one participant must not flood the others with requests.
 - `out->is_keyframe_wanted = true;` — Rate limited too: keyframes are large and anyone in the huddle can ask.
+- `void huddle_media_set_captions(HuddleMedia *m, CaptionEngine *captions) {` — Borrowed. Frames are pushed under `lock`, so once this returns the call thread no longer uses the previous engine and it can be destroyed.
 - `#define HUDDLE_LEVEL_TO_RMS     0.2f` — `call_dsp_frame_level` returns RMS × 5; the active-speaker threshold is in RMS.
 
 ## `player.c`

@@ -38,7 +38,7 @@ Never ticked. Do some of it alongside every other task.
 
 - [x] Sidebar drag and drop (`sidebar_channel_reorder`).
 - [x] Avatar crop with zoom and pan (`media_avatar_crop_region`).
-- [ ] Live captions through `whisper-cli` (`captions_transcribe_*`).
+- [x] Live captions through `whisper-cli` (`captions_transcribe_*`).
 - [x] Canvas checklists that toggle on click (`canvas_toggle_checklist`).
 - [x] Drawing on a shared screen (`annotate_drag_*`).
 
@@ -89,6 +89,7 @@ Follow [`documentation/release_checklist.md`](documentation/release_checklist.md
 - [ ] **Windows notifications:** native toasts instead of tray balloons.
 - [ ] **Windows server:** reload the config without a restart, and restrict data folder permissions.
 - [ ] **Windows tests:** run the hub integration tests in CI.
+- [ ] **Windows live captions:** `plat_run_filter` cannot start `whisper-cli` there yet.
 - [ ] **Windows on ARM64:** presets exist. Add it to CI and packaging.
 - [ ] **Automated desktop checks:** sign-in, calls, theme import, file dialogs and display scaling.
 - [ ] Calendar sync (CalDAV). Only local `.ics` import exists, and an earlier unused version was removed.

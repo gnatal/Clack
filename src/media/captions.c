@@ -1,33 +1,15 @@
 #include "media/captions.h"
 
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
-
-#if defined(_WIN32)
-#include <windows.h>
-#endif
 
 #include "core/endian.h"
 #include "core/unicode.h"
-#include "platform/plat_fs.h"
 #include "platform/plat_proc.h"
 
-static int64_t captions_now_ms(void) {
-    struct timespec ts = {0};
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000L);
-}
-
-static void captions_sleep_ms(int ms) {
-#if defined(_WIN32)
-    Sleep((DWORD)ms);
-#else
-    struct timespec req = {.tv_sec = ms / 1000, .tv_nsec = (long)(ms % 1000) * 1000000L};
-    nanosleep(&req, NULL);
-#endif
-}
+#define CAPTIONS_TIMEOUT_MS   20000u
+#define CAPTIONS_WAV_HDR      44u
+#define CAPTIONS_OUTPUT_BYTES 2048u
 
 void captions_init(CaptionBuffer *buf) {
     if (buf == NULL) {
@@ -86,9 +68,9 @@ ErrCode captions_push(CaptionBuffer *buf, StrSlice speaker, StrSlice text, int64
     return ERR_OK;
 }
 
-void captions_prune(CaptionBuffer *buf, int64_t now_ms) {
+bool captions_prune(CaptionBuffer *buf, int64_t now_ms) {
     if (buf == NULL || buf->count == 0) {
-        return;
+        return false;
     }
     uint32_t write_idx = 0;
     for (uint32_t i = 0; i < buf->count; i++) {
@@ -102,124 +84,93 @@ void captions_prune(CaptionBuffer *buf, int64_t now_ms) {
     for (uint32_t i = write_idx; i < buf->count; i++) {
         memset(&buf->lines[i], 0, sizeof(buf->lines[i]));
     }
+    bool is_changed = write_idx != buf->count;
     buf->count = write_idx;
+    return is_changed;
 }
 
 static bool captions_path_is_safe(const char *path) {
-    if (path == NULL || path[0] == '\0') {
+    if (path == NULL || path[0] == '\0' || path[0] == '-') {
         return false;
     }
     size_t len = strlen(path);
-    return len < 512u && utf8_is_valid(path, len) && !str_has_control_chars(str_make(path, len), false);
+    return len < CAPTIONS_PATH_BYTES && utf8_is_valid(path, len) && !str_has_control_chars(str_make(path, len), false);
 }
 
-ErrCode captions_transcribe_wav_file(const char *whisper_bin, const char *model_path, const char *wav_path,
-                                     char *out_text, size_t out_cap) {
-    if (!captions_path_is_safe(whisper_bin) || !captions_path_is_safe(model_path) ||
-        !captions_path_is_safe(wav_path) || out_text == NULL || out_cap < 2u) {
+static uint8_t *captions_build_wav(const int16_t *pcm, size_t sample_count, size_t *out_len) {
+    static const uint8_t HEADER[CAPTIONS_WAV_HDR] = {
+        'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'A', 'V', 'E', 'f', 'm', 't', ' ', 16, 0, 0, 0, 1, 0, 1, 0,
+        0,   0,   0,   0,   0, 0, 0, 0, 2,   0,   16,  0,   'd', 'a', 't', 'a', 0,  0, 0, 0};
+    size_t data_bytes = sample_count * sizeof(int16_t);
+    uint8_t *wav = malloc(CAPTIONS_WAV_HDR + data_bytes);
+    if (wav == NULL) {
+        return NULL;
+    }
+    memcpy(wav, HEADER, sizeof(HEADER));
+    clack_write_u32_le(&wav[4], (uint32_t)(CAPTIONS_WAV_HDR - 8u + data_bytes));
+    clack_write_u32_le(&wav[24], CAPTIONS_SAMPLE_RATE);
+    clack_write_u32_le(&wav[28], CAPTIONS_SAMPLE_RATE * 2u);
+    clack_write_u32_le(&wav[40], (uint32_t)data_bytes);
+    for (size_t i = 0; i < sample_count; i++) {
+        uint16_t sample = (uint16_t)pcm[i];
+        wav[CAPTIONS_WAV_HDR + i * 2u] = (uint8_t)(sample & 0xFFu);
+        wav[CAPTIONS_WAV_HDR + i * 2u + 1u] = (uint8_t)(sample >> 8u);
+    }
+    *out_len = CAPTIONS_WAV_HDR + data_bytes;
+    return wav;
+}
+
+static StrSlice captions_trim(StrSlice text) {
+    while (text.len > 0 && (unsigned char)text.ptr[0] <= ' ') {
+        text = str_make(text.ptr + 1, text.len - 1u);
+    }
+    while (text.len > 0 && (unsigned char)text.ptr[text.len - 1u] <= ' ') {
+        text.len--;
+    }
+    return text;
+}
+
+static bool captions_is_sound_note(StrSlice text) {
+    if (text.len < 2u) {
+        return true;
+    }
+    char first = text.ptr[0];
+    char last = text.ptr[text.len - 1u];
+    return (first == '[' && last == ']') || (first == '(' && last == ')') || (first == '*' && last == '*');
+}
+
+ErrCode captions_transcribe_pcm_s16(const CaptionTranscriber *transcriber, const int16_t *pcm, size_t sample_count,
+                                    char *out_text, size_t out_cap) {
+    if (transcriber == NULL || !captions_path_is_safe(transcriber->whisper_bin) ||
+        !captions_path_is_safe(transcriber->model_path) || pcm == NULL || sample_count == 0 ||
+        sample_count > CAPTIONS_MAX_PCM_SAMPLES || out_text == NULL || out_cap < 2u) {
         return ERR_INVALID_ARG;
     }
     out_text[0] = '\0';
-    const char *tmp = getenv("TMPDIR");
-    if (tmp == NULL || tmp[0] == '\0') {
-        tmp = getenv("TEMP");
+    size_t wav_len = 0;
+    uint8_t *wav = captions_build_wav(pcm, sample_count, &wav_len);
+    if (wav == NULL) {
+        return ERR_OUT_OF_MEMORY;
     }
-    if (tmp == NULL || tmp[0] == '\0') {
-        tmp = "/tmp";
-    }
-    char out_prefix[512];
-    char out_txt[520];
-    int64_t stamp = captions_now_ms();
-    int n = snprintf(out_prefix, sizeof(out_prefix), "%s/clack-whisper-%lld", tmp, (long long)stamp);
-    if (n <= 0 || (size_t)n >= sizeof(out_prefix)) {
-        return ERR_INVALID_ARG;
-    }
-    snprintf(out_txt, sizeof(out_txt), "%s.txt", out_prefix);
-
-    const char *argv[] = {
-        whisper_bin, "-m", model_path, "-f", wav_path, "-nt", "-otxt", "-of", out_prefix, NULL
+    const char *argv[] = {transcriber->whisper_bin, "-m", transcriber->model_path, "-l", "auto", "-nt", "-np",
+                          "-of", "captions", "-f", "-", NULL};
+    char raw[CAPTIONS_OUTPUT_BYTES];
+    size_t raw_len = 0;
+    PlatFilterRun run = {
+        .input = bytes_make(wav, wav_len),
+        .out = raw,
+        .out_cap = sizeof(raw),
+        .timeout_ms = CAPTIONS_TIMEOUT_MS,
+        .should_cancel = transcriber->should_cancel,
     };
-    PlatChild child = {0};
-    ErrCode err = plat_spawn(argv, &child);
+    ErrCode err = plat_run_filter(argv, &run, &raw_len);
+    free(wav);
     if (err != ERR_OK) {
         return err;
     }
-    bool done = false;
-    for (int i = 0; i < 300; i++) {
-        if (plat_child_reap(&child)) {
-            done = true;
-            break;
-        }
-        captions_sleep_ms(50);
+    StrSlice text = captions_trim(str_make(raw, raw_len));
+    if (!captions_is_sound_note(text)) {
+        copy_clean(text, out_text, out_cap);
     }
-    if (!done) {
-        (void)plat_child_reap(&child);
-        (void)plat_unlink(out_txt);
-        return ERR_TIMEOUT;
-    }
-    FILE *f = fopen(out_txt, "rb");
-    if (f == NULL) {
-        return ERR_IO;
-    }
-    char raw[CAPTIONS_LINE_BYTES * 2u];
-    size_t got = fread(raw, 1, sizeof(raw) - 1u, f);
-    fclose(f);
-    (void)plat_unlink(out_txt);
-    raw[got] = '\0';
-    while (got > 0 && (raw[got - 1u] == '\n' || raw[got - 1u] == '\r' || raw[got - 1u] == ' ')) {
-        raw[--got] = '\0';
-    }
-    size_t start = 0;
-    while (start < got && (raw[start] == ' ' || raw[start] == '\t' || raw[start] == '\n' || raw[start] == '\r')) {
-        start++;
-    }
-    copy_clean(str_make(raw + start, got - start), out_text, out_cap);
     return ERR_OK;
-}
-
-ErrCode captions_transcribe_pcm_s16(const char *whisper_bin, const char *model_path, const int16_t *pcm,
-                                    size_t sample_count, uint32_t sample_rate, char *out_text, size_t out_cap) {
-    if (pcm == NULL || sample_count == 0 || sample_count > CAPTIONS_MAX_PCM_SAMPLES ||
-        sample_rate < 8000u || sample_rate > 48000u) {
-        return ERR_INVALID_ARG;
-    }
-    const char *tmp = getenv("TMPDIR");
-    if (tmp == NULL || tmp[0] == '\0') {
-        tmp = getenv("TEMP");
-    }
-    if (tmp == NULL || tmp[0] == '\0') {
-        tmp = "/tmp";
-    }
-    char wav_path[512];
-    int n = snprintf(wav_path, sizeof(wav_path), "%s/clack-pcm-%lld.wav", tmp, (long long)captions_now_ms());
-    if (n <= 0 || (size_t)n >= sizeof(wav_path)) {
-        return ERR_INVALID_ARG;
-    }
-    FILE *f = fopen(wav_path, "wb");
-    if (f == NULL) {
-        return ERR_IO;
-    }
-    uint32_t data_bytes = (uint32_t)(sample_count * 2u);
-    uint32_t riff_size = 36u + data_bytes;
-    uint32_t byte_rate = sample_rate * 2u;
-    uint8_t hdr[44] = {
-        'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'A', 'V', 'E',
-        'f', 'm', 't', ' ', 16, 0, 0, 0, 1, 0, 1, 0,
-        0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 16, 0,
-        'd', 'a', 't', 'a', 0, 0, 0, 0
-    };
-    clack_write_u32_le(&hdr[4], riff_size);
-    clack_write_u32_le(&hdr[24], sample_rate);
-    clack_write_u32_le(&hdr[28], byte_rate);
-    clack_write_u32_le(&hdr[40], data_bytes);
-    bool ok = fwrite(hdr, 1, sizeof(hdr), f) == sizeof(hdr) &&
-              fwrite(pcm, 2, sample_count, f) == sample_count;
-    fclose(f);
-    if (!ok) {
-        (void)plat_unlink(wav_path);
-        return ERR_IO;
-    }
-    ErrCode err = captions_transcribe_wav_file(whisper_bin, model_path, wav_path, out_text, out_cap);
-    (void)plat_unlink(wav_path);
-    return err;
 }

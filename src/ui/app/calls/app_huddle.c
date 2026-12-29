@@ -274,16 +274,6 @@ void app_huddle_toggle_blur(AppState *state) {
     state->needs_redraw = true;
 }
 
-void app_huddle_toggle_captions(AppState *state) {
-    state->prefs.call_live_captions = !state->prefs.call_live_captions;
-    state->huddle.captions.enabled = state->prefs.call_live_captions;
-    if (!state->huddle.captions.enabled) {
-        captions_clear(&state->huddle.captions);
-    }
-    (void)ui_prefs_save(state->prefs_path, &state->prefs);
-    state->needs_redraw = true;
-}
-
 void app_huddle_open_thread(AppState *state) {
     AppHuddle *h = &state->huddle;
     if (!h->is_joined || h->thread_id == 0) {

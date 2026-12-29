@@ -92,6 +92,7 @@ static bool app_click_route(AppState *state, const UiHit *hit) {
         return app_click_call(state, hit);
     case UI_HIT_HUDDLE_TOGGLE: case UI_HIT_HUDDLE_MUTE: case UI_HIT_HUDDLE_VIDEO: case UI_HIT_HUDDLE_SCREEN:
     case UI_HIT_HUDDLE_RECORD: case UI_HIT_HUDDLE_BLUR: case UI_HIT_HUDDLE_CAPTIONS:
+    case UI_HIT_CAPTIONS_MODEL:
     case UI_HIT_HUDDLE_THREAD: case UI_HIT_HUDDLE_LEAVE:
         return app_click_huddle(state, hit);
     case UI_HIT_PINS_OPEN: case UI_HIT_PINS_CLOSE: case UI_HIT_PIN_JUMP: case UI_HIT_PIN_UNPIN:

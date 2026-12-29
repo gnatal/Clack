@@ -187,6 +187,10 @@ Extracted code comments for `src/platform/`, anchored by file and nearby symbol.
 - `char *const *args = (char *const *)argv;` — posix_spawnp's argv is `char *const[]` for historical reasons; it never writes through it.
 - `return ERR_UNAVAILABLE;` — Helper not installed.
 - `child->pid = 0;` — Exited, or already reaped elsewhere.
+- `static const char *const EXTRA_DIRS[] = {` — Apps started from Finder or a desktop launcher do not get the shell's PATH, so Homebrew programs would be missed.
+- `static bool proc_open_channel(int fds[2]) {` — One socket pair serves as the child's stdin and stdout. Unlike a pipe, a socket can refuse SIGPIPE, which would kill the app if the child exits early.
+- `POSIX_SPAWN_CLOEXEC_DEFAULT` — macOS: the child gets only the three standard descriptors, never the app's sockets or database.
+- `sent = input.len;` — In `proc_send_input`: the child stopped reading. Its exit code decides whether that was a failure.
 - `signal(SIGPIPE, SIG_IGN);` — A client vanishing mid-write must not kill the server.
 
 ## `plat_proc.h`
@@ -196,6 +200,8 @@ Extracted code comments for `src/platform/`, anchored by file and nearby symbol.
 - `ErrCode plat_spawn(const char *const argv[], PlatChild *out_child);` — Starts argv[0] (looked up in PATH) with exactly these arguments: no shell ever sees them, so text inside an argument can never become a command. argv must end with NULL. POSIX only (posix_spawnp); ERR_UNAVAILABLE on Windows, whose integrations use Win32 APIs directly instead of helpers.
 - `bool plat_child_reap(PlatChild *child);` — Non-blocking reap: true once the child has exited (and clears it).
 - `int plat_child_wait(PlatChild *child);` — Blocking wait (tests). The exit status, or -1 if it did not exit normally.
+- `bool plat_find_program(const char *name, char *out, size_t cap);` — Absolute path of an executable from PATH (absolute entries only) or the Homebrew folders. Always false on Windows.
+- `ErrCode plat_run_filter(const char *const argv[], const PlatFilterRun *run, size_t *out_len);` — Runs argv with `input` on stdin and collects stdout, NUL-terminated and cut at `out_cap`; stderr is discarded. Blocking: worker threads only. ERR_IO for a non-zero exit, ERR_TIMEOUT after `timeout_ms`, ERR_UNAVAILABLE if it cannot start or `should_cancel` turns true. The child has always exited or been killed when this returns.
 - `void plat_server_process_setup(void);` — Process-wide setup for a long-running server: ignore SIGPIPE and raise the open-file limit to 4096 where the OS has such limits (POSIX); starts Winsock on Windows. Safe to call more than once.
 
 ## `plat_time.c`

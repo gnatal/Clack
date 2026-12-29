@@ -32,7 +32,7 @@ Clack isolates OS-specific screen capture behind a single opaque C11 interface (
    - Live viewer annotations (`src/media/screen_annotate.c`) use normalized `[0..65535]` coordinates, strict bounds checks (`<= 32` points per stroke, `<= 48` active strokes), and travel encrypted under `MEDIA_FLAG_ANNOTATE`.
 4. **Local-Only Background Blur & Live Captions:**
    - Background blur (`src/media/video_blur.c`) runs purely on the local CPU on outgoing I420 camera frames before encryption.
-   - Live captions (`src/media/captions.c`) are strictly opt-in (off by default) and strictly on-device — zero audio is ever transmitted to any cloud speech-to-text API.
+   - Live captions (`src/media/captions.c`) are strictly opt-in (off by default) and strictly on-device — zero audio is ever transmitted to any cloud speech-to-text API. The audio reaches `whisper-cli` through a pipe and is never written to disk.
 5. **Bounded Calendar `.ics` Import:**
    - `src/core/calendar.c` enforces a hard `512 KiB` file cap, `64` event cap, and extracts only `clack://` or `https://` meeting links without executing shell commands or fetching remote URLs automatically.
 
@@ -42,7 +42,7 @@ Clack isolates OS-specific screen capture behind a single opaque C11 interface (
 
 - **Linux PipeWire + XDG Desktop Portal (`src/media/screen_capture_linux.c`):** When built with GIO (`CLACK_HAVE_GIO`), `screen_capture_open()` negotiates a user-consented `org.freedesktop.portal.ScreenCast` session (`CreateSession` -> `SelectSources` -> `OpenPipeWireRemote`) and manages the PipeWire remote file descriptor cleanly on `screen_capture_close()`.
 - **Drawing on a shared screen (1:1 calls):** see the next section.
-- **On-Device Captions (`src/media/captions.c`):** `captions_transcribe_wav_file` and `captions_transcribe_pcm_s16` invoke `whisper-cli` strictly via `plat_spawn` with an explicit argv array (never a shell) on bounded local PCM audio.
+- **On-device captions:** see [Live Captions](#live-captions-huddles).
 
 ---
 
@@ -56,3 +56,31 @@ While the other person shares their screen, the call bar shows a pencil. Turn it
 - **Long strokes:** a stroke holds 32 points. A longer drag continues in a new stroke that starts at the last point.
 - **Fading:** strokes fade out after 5 seconds. **Clear** removes them at once. When the viewer clears, the sharer's copy goes too; when the sharer clears, only their own view changes.
 - **Limits on the receiver:** strokes are decoded with `annotate_decode()`, queued up to `CALL_ANNOTATE_QUEUE` (32) between frames, dropped beyond that, and ignored when this side is not sharing. The author is always the call peer, never a value from the network.
+
+---
+
+## Live Captions (Huddles)
+
+The captions button in the huddle bar shows what the other participants say, as text. It is off by default.
+
+**Setting it up**
+
+1. Install whisper.cpp, which provides `whisper-cli` (macOS: `brew install whisper-cpp`). Clack looks in `PATH`, then in the Homebrew folders, because an app started from Finder does not get the shell's `PATH`.
+2. Download a speech model in ggml format, such as `ggml-base.en.bin` (English) or `ggml-base.bin` (many languages, detected automatically).
+3. Choose the file in **Settings > Audio & Video**, or in the huddle when captions ask for it.
+
+If something is missing, the caption area says what.
+
+**How it works**
+
+- `huddle_media_mix()` hands each participant's decoded sound to `CaptionEngine` (`src/media/caption_engine.c`) before it is mixed, so every line has the right name.
+- A clip ends after half a second of silence, or after 6 seconds of speech. Sounds shorter than a quarter of a second are dropped.
+- One background thread runs `whisper-cli` once per clip, with the WAV on stdin and the text on stdout. A run is killed after 20 seconds, or at once when captions stop.
+- If transcription is slower than the conversation, the oldest waiting clip is dropped (`CAPTION_MAX_CLIPS`, 8), so captions stay current.
+- The last three lines are shown, each for 8 seconds. Nothing is saved.
+
+**Limits**
+
+- Huddles only, not 1:1 calls. Your own speech is not captioned.
+- macOS and Linux only. The Flatpak sandbox cannot see a `whisper-cli` installed on the host.
+- The other participants are not told that you turned captions on, because nothing is kept or sent.

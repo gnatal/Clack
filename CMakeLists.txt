@@ -365,6 +365,7 @@ add_library(clack_media_codec STATIC
     src/media/video_blur.c
     src/media/call_recorder.c
     src/media/captions.c
+    src/media/caption_engine.c
 )
 # Part 22: which FFmpeg a program gets is chosen per executable. By default
 # it links the FFmpeg libraries directly (tools, tests); a target with
@@ -667,6 +668,7 @@ add_executable(clack
     src/ui/app/calls/app_call_draw.c
     src/ui/app/calls/app_huddle.c
     src/ui/app/calls/app_huddle_media.c
+    src/ui/app/calls/app_captions.c
     src/ui/app/account/app_e2ee.c
     src/ui/app/channels/app_group.c
     src/ui/app/channels/app_search.c
@@ -972,6 +974,7 @@ if(Python3_FOUND)
 endif()
 clack_test(test_group_media_crypto tests/unit/test_group_media_crypto.c clack_net clack_crypto)
 clack_test(test_screen_annotate    tests/unit/test_screen_annotate.c    clack_media_codec clack_platform)
+clack_test(test_captions           tests/unit/test_captions.c           clack_media_codec clack_platform)
 clack_test(test_jitter             tests/unit/test_jitter.c             clack_net PkgConfig::OPUS)
 if(NOT APPLE)
     target_link_libraries(test_jitter PRIVATE m)  # sin() for the synthetic tone.

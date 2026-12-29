@@ -12,7 +12,7 @@ Side panels and bars shown next to or above the feed.
 - `if (state->call.state == CALL_STATE_INCOMING) {` — A call can ring during a huddle and must stay answerable.
 - `if (h->sharing_user_id != 0) {` — Screen share indicator.
 - `static void call_screen_tile(const AppState *state, const CallScreenTile *tile, Arena *frame) {` — A shared screen keeps its own shape and is larger than a camera tile, so there is room to draw. The picture and its strokes are one custom element: when Clay narrows the picture to keep its shape, a separate layer would keep the old width and the strokes would drift.
-- `if (h->captions.enabled) {` — On-device live captions rolling bar (opt-in, zero cloud).
+- `static void huddle_captions_panel(const AppHuddle *h, Arena *frame) {` — Live captions made on this device (opt-in): the last lines, or what is missing to get them.
 - `CLAY({` — Huddle status + bare icon controls bar.
 
 ## `call_bar.h`

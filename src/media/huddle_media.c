@@ -41,6 +41,7 @@ struct HuddleMedia {
     uint8_t *packet_scratch;
     int64_t keyframe_asked_ms;
     int64_t keyframe_served_ms;
+    CaptionEngine *captions;
 };
 
 static uint16_t hm_get_u16(const uint8_t *in) {
@@ -88,6 +89,7 @@ static void hm_drop_leaving_peers(HuddleMedia *m) {
     for (uint32_t i = 0; i < GROUP_MEDIA_MAX_PEERS; i++) {
         if (m->peers[i].is_used && m->peers[i].is_leaving) {
             multi_jitter_remove(m->jitter, m->peers[i].user_id);
+            caption_engine_end_speaker(m->captions, m->peers[i].user_id);
             hm_peer_free(&m->peers[i]);
         }
     }
@@ -361,6 +363,21 @@ static bool hm_decode_audio(HuddleMedia *m, HuddlePeer *peer, int16_t pcm[CALL_A
     return samples == (int)CALL_AUDIO_FRAME_SAMPLES;
 }
 
+void huddle_media_set_captions(HuddleMedia *m, CaptionEngine *captions) {
+    if (m == NULL) {
+        return;
+    }
+    pthread_mutex_lock(&m->lock);
+    m->captions = captions;
+    pthread_mutex_unlock(&m->lock);
+}
+
+static void hm_caption_frame(HuddleMedia *m, uint64_t user_id, const int16_t *frame) {
+    pthread_mutex_lock(&m->lock);
+    caption_engine_push(m->captions, user_id, frame);
+    pthread_mutex_unlock(&m->lock);
+}
+
 bool huddle_media_mix(HuddleMedia *m, int64_t now_ms, int16_t out_pcm[CALL_AUDIO_FRAME_SAMPLES]) {
     int32_t sum[CALL_AUDIO_FRAME_SAMPLES] = {0};
     hm_drop_leaving_peers(m);
@@ -373,6 +390,7 @@ bool huddle_media_mix(HuddleMedia *m, int64_t now_ms, int16_t out_pcm[CALL_AUDIO
         bool has_audio = hm_decode_audio(m, peer, pcm);
         float rms = has_audio ? call_dsp_frame_level(pcm) * HUDDLE_LEVEL_TO_RMS : 0.0f;
         multi_jitter_set_level(m->jitter, peer->user_id, rms, now_ms);
+        hm_caption_frame(m, peer->user_id, has_audio ? pcm : NULL);
         for (uint32_t s = 0; has_audio && s < CALL_AUDIO_FRAME_SAMPLES; s++) {
             sum[s] += pcm[s];
         }

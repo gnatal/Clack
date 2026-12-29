@@ -9,6 +9,7 @@
 #include "core/err.h"
 #include "media/call_engine.h"
 #include "media/call_recorder.h"
+#include "media/caption_engine.h"
 #include "media/captions.h"
 #include "media/screen_annotate.h"
 #include "media/huddle_media.h"
@@ -73,6 +74,14 @@ typedef struct {
   bool is_screen;
 } AppHuddleVideo;
 
+typedef enum {
+  APP_CAPTIONS_IDLE = 0,
+  APP_CAPTIONS_LISTENING,
+  APP_CAPTIONS_NO_PROGRAM,
+  APP_CAPTIONS_NO_MODEL,
+  APP_CAPTIONS_FAILED,
+} AppCaptionStatus;
+
 typedef struct {
   AppHuddleRoom rooms[APP_MAX_HUDDLE_ROOMS];
   bool is_joined;
@@ -93,6 +102,8 @@ typedef struct {
   AppHuddleVideo videos[PROTO_HUDDLE_MAX_PARTICIPANTS];
   uint8_t *frame_buf;
   CaptionBuffer captions;
+  CaptionEngine *caption_engine;
+  AppCaptionStatus caption_status;
   CalendarSchedule calendar;
   bool calendar_loaded;
 } AppHuddle;
@@ -156,6 +167,10 @@ void app_huddle_toggle_screen_share(AppState *state);
 void app_huddle_toggle_recording(AppState *state);
 void app_huddle_toggle_blur(AppState *state);
 void app_huddle_toggle_captions(AppState *state);
+void app_captions_start(AppState *state);
+void app_captions_stop(AppState *state);
+void app_captions_drain(AppState *state);
+void app_captions_set_model(AppState *state, const char *path);
 void app_huddle_open_thread(AppState *state);
 void app_huddle_load_calendar(AppState *state, const char *ics_path);
 

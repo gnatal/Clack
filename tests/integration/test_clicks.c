@@ -167,6 +167,8 @@ static const HitCase ACTION_HIT_CASES[] = {
     {HUDDLE_BAR_RECORD_ID, 0u, UI_HIT_HUDDLE_RECORD, 0u},
     {HUDDLE_BAR_BLUR_ID, 0u, UI_HIT_HUDDLE_BLUR, 0u},
     {HUDDLE_BAR_CAPTIONS_ID, 0u, UI_HIT_HUDDLE_CAPTIONS, 0u},
+    {HUDDLE_BAR_CAPTIONS_MODEL_ID, 0u, UI_HIT_CAPTIONS_MODEL, 0u},
+    {SETTINGS_CAPTIONS_MODEL_ID, 0u, UI_HIT_CAPTIONS_MODEL, 0u},
     {HUDDLE_BAR_THREAD_ID, 0u, UI_HIT_HUDDLE_THREAD, 0u},
     {HUDDLE_BAR_LEAVE_ID, 0u, UI_HIT_HUDDLE_LEAVE, 0u},
     {CHANNEL_HEADER_TRUST_KEY_ID, 0u, UI_HIT_E2EE_TRUST_KEY, 0u},
@@ -1337,6 +1339,23 @@ static void check_shared_screen_drawing(ClickHarness *h) {
     CHECK(c->state == CALL_STATE_IDLE && !c->is_draw_tool_on && c->remote_tex == NULL);
 }
 
+static void check_huddle_captions(ClickHarness *h) {
+    AppHuddle *huddle = &h->state->huddle;
+    Clay_ElementId model = CLAY_ID(HUDDLE_BAR_CAPTIONS_MODEL_ID);
+    huddle->captions.enabled = true;
+    huddle->caption_status = APP_CAPTIONS_LISTENING;
+    CHECK(!harness_find_box(h, model, NULL));
+    huddle->caption_status = APP_CAPTIONS_NO_MODEL;
+    CHECK(harness_find_box(h, model, NULL));
+    for (uint32_t i = 0; i < CAPTIONS_MAX_LINES + 1u; i++) {
+        CHECK(captions_push(&huddle->captions, str_from_cstr("alice"), str_from_cstr("Ship it."), 0) == ERR_OK);
+    }
+    huddle->caption_status = APP_CAPTIONS_LISTENING;
+    CHECK(!harness_find_box(h, model, NULL));
+    captions_clear(&huddle->captions);
+    huddle->captions.enabled = false;
+}
+
 static void check_huddle_panel(ClickHarness *h) {
     AppState *state = h->state;
     AppHuddle *huddle = &state->huddle;
@@ -1366,6 +1385,7 @@ static void check_huddle_panel(ClickHarness *h) {
 
     harness_click_id(h, CLAY_ID(HUDDLE_BAR_MUTE_ID), UI_HIT_HUDDLE_MUTE, 0u);
     CHECK((huddle->self_flags & PROTO_HUDDLE_MUTED) != 0);
+    check_huddle_captions(h);
     harness_click_id(h, CLAY_ID(HUDDLE_BAR_LEAVE_ID), UI_HIT_HUDDLE_LEAVE, 0u);
     CHECK(!huddle->is_joined && video->texture == NULL);
     memset(room, 0, sizeof(*room));
@@ -1396,6 +1416,7 @@ static bool hit_kind_touches_os_or_hardware(UiHitKind kind) {
     case UI_HIT_THREAD_ATTACH:
     case UI_HIT_AVATAR_PICK:
     case UI_HIT_THEME_IMPORT:
+    case UI_HIT_CAPTIONS_MODEL:
     case UI_HIT_MEDIA_SAVE:
     case UI_HIT_SNIPPET_SAVE:
     case UI_HIT_THREAD_MEDIA_SAVE:

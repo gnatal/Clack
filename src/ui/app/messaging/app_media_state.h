@@ -121,6 +121,7 @@ bool app_media_is_animating(const AppState *state);
 void app_media_pick_emote_file(AppState *state, StrSlice name);
 void app_media_pick_avatar_file(AppState *state);
 void app_media_pick_theme_file(AppState *state);
+void app_media_pick_captions_model(AppState *state);
 AppUpload *app_media_track_upload(AppState *state, const Attachment *att);
 bool app_media_submit_job(AppState *state, MediaJob *job);
 

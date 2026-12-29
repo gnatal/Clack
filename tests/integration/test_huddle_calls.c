@@ -101,6 +101,7 @@ static void client_open(Client *client, const LiveHub *lh, const char *name, SDL
     snprintf(state->config.server_host, sizeof(state->config.server_host), "127.0.0.1");
     snprintf(state->config.data_dir, sizeof(state->config.data_dir), "%s/%s", lh->dir, name);
     CHECK(mkdir(state->config.data_dir, 0700) == 0);
+    snprintf(state->prefs_path, sizeof(state->prefs_path), "%s/prefs.json", state->config.data_dir);
     CHECK(dir_init(&state->dir) == ERR_OK);
     CHECK(app_call_init(state, NULL, NULL) == ERR_OK);
     app_huddle_init(state);
@@ -193,6 +194,18 @@ static bool bob_left(const Client *alice, const Client *bob) {
     return !bob->state->huddle.is_joined && room != NULL && room->count == 1u;
 }
 
+static bool bob_reads_alice(const Client *alice, const Client *bob) {
+    const CaptionBuffer *captions = &bob->state->huddle.captions;
+    (void)alice;
+    return captions->count > 0 && strcmp(captions->lines[0].speaker, "alice") == 0 &&
+           strcmp(captions->lines[0].text, "Ship it.") == 0;
+}
+
+static bool bob_captions_failed(const Client *alice, const Client *bob) {
+    (void)alice;
+    return bob->state->huddle.caption_status == APP_CAPTIONS_FAILED;
+}
+
 static size_t recorded_sound_bytes(const Client *client) {
     char dir_path[APP_MAX_PATH_BYTES + 32];
     char path[APP_MAX_PATH_BYTES + 400];
@@ -260,6 +273,13 @@ static void send_screen_as(Client *client, uint16_t relay_port) {
     plat_socket_close(fd);
 }
 
+static void run_both(Client *alice, Client *bob, uint32_t ms) {
+    for (Uint64 end = SDL_GetTicks() + ms; SDL_GetTicks() < end; SDL_Delay(5)) {
+        client_drain(alice);
+        client_drain(bob);
+    }
+}
+
 static void check_sound_and_recording(Client *alice, Client *bob) {
     app_huddle_toggle_current(alice->state);
     CHECK(wait_until(alice, bob, alice_is_alone));
@@ -271,13 +291,57 @@ static void check_sound_and_recording(Client *alice, Client *bob) {
 
     app_huddle_toggle_recording(bob->state);
     CHECK(wait_until(alice, bob, alice_sees_recording));
-    for (Uint64 end = SDL_GetTicks() + 1200u; SDL_GetTicks() < end; SDL_Delay(5)) {
-        client_drain(alice);
-        client_drain(bob);
-    }
+    run_both(alice, bob, 1200u);
     app_huddle_toggle_recording(bob->state);
     CHECK(!bob->state->huddle.any_recording);
     CHECK(recorded_sound_bytes(bob) > 20000u);
+}
+
+static void write_whisper(const char *dir, const char *body) {
+    char path[160];
+    snprintf(path, sizeof(path), "%s/whisper-cli", dir);
+    FILE *file = fopen(path, "wb");
+    CHECK(file != NULL);
+    if (file != NULL) {
+        fprintf(file, "#!/bin/sh\n%s\n", body);
+        fclose(file);
+    }
+    CHECK(chmod(path, 0700) == 0);
+}
+
+static void speak_as_alice(Client *alice, Client *bob) {
+    run_both(alice, bob, 1200u);
+    app_huddle_toggle_mute(alice->state);
+}
+
+static void check_captions(Client *alice, Client *bob, const char *dir) {
+    AppHuddle *h = &bob->state->huddle;
+    char model[160];
+    snprintf(model, sizeof(model), "%s/model.bin", dir);
+    write_whisper(dir, "cat >/dev/null; echo ' Ship it.'");
+    CHECK(dir_upsert_user(&bob->state->dir, alice->state->self_user_id, str_from_cstr("alice"),
+                          PROTO_PRESENCE_ONLINE) == ERR_OK);
+    CHECK(h->caption_engine == NULL && h->caption_status == APP_CAPTIONS_IDLE);
+    app_huddle_toggle_captions(bob->state);
+    CHECK(h->caption_status == APP_CAPTIONS_NO_MODEL);
+    app_captions_set_model(bob->state, model);
+    CHECK(h->caption_status == APP_CAPTIONS_NO_MODEL && h->caption_engine == NULL);
+    FILE *file = fopen(model, "wb");
+    CHECK(file != NULL && fclose(file) == 0);
+    app_captions_set_model(bob->state, model);
+    CHECK(h->caption_status == APP_CAPTIONS_LISTENING);
+    speak_as_alice(alice, bob);
+    CHECK(wait_until(alice, bob, bob_reads_alice));
+
+    write_whisper(dir, "exit 3");
+    app_huddle_toggle_mute(alice->state);
+    speak_as_alice(alice, bob);
+    CHECK(wait_until(alice, bob, bob_captions_failed));
+    app_huddle_toggle_mute(alice->state);
+    app_huddle_toggle_captions(bob->state);
+    CHECK(h->caption_engine == NULL && h->captions.count == 0 && h->caption_status == APP_CAPTIONS_IDLE);
+    app_huddle_toggle_captions(bob->state);
+    CHECK(h->caption_status == APP_CAPTIONS_LISTENING);
 }
 
 static void check_shared_screen(Client *alice, Client *bob, uint16_t relay_port) {
@@ -291,6 +355,7 @@ static void check_shared_screen(Client *alice, Client *bob, uint16_t relay_port)
 
 static void check_leaving_and_refusal(Client *alice, Client *bob) {
     app_huddle_leave(bob->state);
+    CHECK(bob->state->huddle.caption_engine == NULL);
     CHECK(bob->state->huddle.engine == NULL && bob->state->huddle.media == NULL);
     CHECK(app_huddle_video(bob->state, alice->state->self_user_id) == NULL);
     CHECK(wait_until(alice, bob, bob_left));
@@ -304,12 +369,15 @@ static void check_leaving_and_refusal(Client *alice, Client *bob) {
 int main(void) {
     LiveHub lh = {.dir = "/tmp/clack-huddle-XXXXXX"};
     char mic_path[160];
+    char search_path[192];
     Client alice = {0};
     Client bob = {0};
     CHECK(crypto_init() == ERR_OK);
     CHECK(mkdtemp(lh.dir) != NULL);
     snprintf(mic_path, sizeof(mic_path), "%s/mic.raw", lh.dir);
     write_pulsing_tone(mic_path);
+    snprintf(search_path, sizeof(search_path), "%s:/usr/bin:/bin", lh.dir);
+    CHECK(setenv("PATH", search_path, 1) == 0);
     SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "disk");
     SDL_SetHint(SDL_HINT_AUDIO_DISK_INPUT_FILE, mic_path);
     SDL_SetHint(SDL_HINT_AUDIO_DISK_OUTPUT_FILE, "/dev/null");
@@ -323,6 +391,7 @@ int main(void) {
     client_open(&bob, &lh, "bob", renderer);
     CHECK(wait_until(&alice, &bob, both_online));
     check_sound_and_recording(&alice, &bob);
+    check_captions(&alice, &bob, lh.dir);
     check_shared_screen(&alice, &bob, hub_udp_port(lh.hub));
     check_leaving_and_refusal(&alice, &bob);
     client_close(&alice);
