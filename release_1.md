@@ -87,7 +87,7 @@ Follow [`documentation/release_checklist.md`](documentation/release_checklist.md
 - [x] **Linux screen sharing:** the desktop portal asks which screen or window to share and PipeWire delivers its frames. Tested in a container with a real PipeWire daemon and a fake portal; see [`documentation/screen_sharing.md`](documentation/screen_sharing.md#linux-desktop-portal-and-pipewire).
 - [x] **Linux idle time on Sway, Hyprland and similar:** auto-Away uses the compositor's `ext-idle-notify-v1` events. Tested in containers with a real headless Sway 1.10 and 1.11, not yet on Hyprland; see [`documentation/building_cross_platform.md`](documentation/building_cross_platform.md#6-desktop-integration).
 - [x] **Windows notifications:** native toasts instead of tray balloons, and a click opens the message in that toast. Cross-compiled and partly tested under Wine, not yet seen on a Windows desktop; see [`documentation/notifications.md`](documentation/notifications.md#7-os-integration-srcuiplatformos_notifyc).
-- [ ] **Windows server:** reload the config without a restart, and restrict data folder permissions.
+- [x] **Windows server:** `clack_server --reload` applies the config without a restart, also when the hub runs as a service, and data files are closed to other accounts. Reload was tested with the real `clack_server.exe` under Wine; the permissions still need the Windows CI run, because Wine does not store them. See [`documentation/building_cross_platform.md`](documentation/building_cross_platform.md#7-server-differences-on-windows).
 - [ ] **Windows tests:** run the hub integration tests in CI.
 - [ ] **Windows live captions:** `plat_run_filter` cannot start `whisper-cli` there yet.
 - [ ] **Windows on ARM64:** presets exist. Add it to CI and packaging.

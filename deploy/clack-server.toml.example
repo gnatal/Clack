@@ -11,7 +11,7 @@
 # Never put passwords, tokens or private key material in this file. The TLS
 # key is referenced by path only; keep that file readable by the server alone.
 #
-# SIGHUP (systemctl reload clack-server) re-reads this file and applies
+# SIGHUP (systemctl reload clack-server; Windows: --reload) re-reads this file and applies
 # registration, member_invites, handle_suffixes, [tls], the rate limits and
 # [log] live (the certificate is also re-read when its file changes). The
 # workspace name, [server], [admin], [storage] and user_byte_quota need a

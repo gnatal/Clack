@@ -140,6 +140,11 @@ list(GET CLACK_POLLER_BACKENDS 0 CLACK_POLLER_BACKEND)
 message(STATUS "Hub poller backend: ${CLACK_POLLER_BACKEND}")
 set(CLACK_POLLER_COMMON src/platform/plat_poller_table.c src/platform/plat_pollset.c)
 
+if(WIN32)
+    set(CLACK_PLATFORM_OS_SRC src/platform/plat_acl_win.c src/platform/plat_reload_win.c)
+else()
+    set(CLACK_PLATFORM_OS_SRC src/platform/plat_reload_none.c)
+endif()
 add_library(clack_platform STATIC
     src/platform/plat_net.c
     src/platform/plat_udp.c
@@ -151,6 +156,7 @@ add_library(clack_platform STATIC
     src/platform/plat_time.c
     src/platform/plat_mem.c
     src/platform/plat_dl.c
+    ${CLACK_PLATFORM_OS_SRC}
 )
 target_link_libraries(clack_platform PUBLIC clack_core ${CMAKE_DL_LIBS})
 if(WIN32)
@@ -158,6 +164,18 @@ if(WIN32)
     target_link_libraries(clack_platform PUBLIC ws2_32 advapi32 psapi)
 endif()
 clack_strict(clack_platform)
+
+# Folder permissions and --reload, on Windows only.
+function(clack_windows_server_tests)
+    if(WIN32)
+        add_executable(test_server_win tests/integration/test_server_win.c)
+        target_include_directories(test_server_win PRIVATE tests)
+        target_link_libraries(test_server_win PRIVATE clack_platform)
+        target_compile_definitions(test_server_win PRIVATE CLACK_TEST_TMP_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+        clack_strict(test_server_win)
+        add_test(NAME test_server_win COMMAND test_server_win)
+    endif()
+endfunction()
 
 function(clack_poller_tests)
     foreach(backend ${CLACK_POLLER_BACKENDS})
@@ -648,6 +666,7 @@ if(CLACK_SERVER_ONLY)
     target_link_libraries(test_avatar_normalize PRIVATE PkgConfig::PNG)
     target_compile_definitions(test_server_config PRIVATE CLACK_DEPLOY_DIR="${CMAKE_SOURCE_DIR}/deploy")
     clack_poller_tests()
+    clack_windows_server_tests()
     clack_server_fuzz_tests()
     return()
 endif()
@@ -885,6 +904,7 @@ target_compile_definitions(test_platform_paths PRIVATE CLACK_TEST_TMP_DIR="${CMA
 clack_test(test_platform_net   tests/unit/test_platform_net.c   clack_platform)
 clack_test(test_platform_udp   tests/unit/test_platform_udp.c   clack_platform)
 clack_poller_tests()
+clack_windows_server_tests()
 clack_test(test_os_notify      tests/unit/test_os_notify.c      clack_ui_logic clack_platform clack_platform_desktop)
 if(WIN32)
     clack_test(test_toast_win  tests/integration/test_toast_win.c clack_core clack_platform_desktop)

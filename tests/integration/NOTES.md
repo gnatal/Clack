@@ -564,3 +564,8 @@ Extracted code comments for `tests/integration/`, anchored by file and nearby sy
 - `CHECK(log.count == 0);` — The click must wait for the main thread to dispatch messages.
 - `CHECK(handler->lpVtbl->Invoke(handler, NULL, NULL) == S_OK);` — A click that arrives after shutdown.
 - `fprintf(stderr, "  SKIP: this Windows session has no notification service\n");` — Wine and some CI sessions.
+
+## `test_server_win.c`
+- **File overview:** What `clack_server` needs from Windows: private data folders and `--reload`. `tools/ci/smoke.sh` runs the same reload through the real program.
+- `static void test_acl_rules(void) {` — The access-list rules in memory, so they also run under Wine.
+- `static bool is_wine(void) {` — Wine derives permissions from the Unix mode. On real Windows the on-disk test is never skipped.

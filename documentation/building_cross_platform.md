@@ -118,6 +118,8 @@ includes `<windows.h>`, `<winsock2.h>` or `<sys/socket.h>` directly.
 | `src/platform/plat_paths.*` | `core` | Per-user data/config/cache directories: `~/Library/Application Support` (macOS), XDG dirs (Linux), `%APPDATA%` (Windows). `plat_resolve_dir` is pure and unit-tested for all three OSes on any host. |
 | `src/platform/plat_proc.*` | `core` | `posix_spawnp` with an argv array (`plat_spawn`), child reaping, server process setup (`SIGPIPE`, `RLIMIT_NOFILE`, Winsock start-up). |
 | `src/platform/plat_time.*` | `core` | `localtime_r`/`gmtime_r` vs `localtime_s`/`gmtime_s`, UTC offset. |
+| `src/platform/plat_acl_win.*` | `core` | Windows access lists behind `plat_mkdir_private` and `plat_chmod_private_*`. |
+| `src/platform/plat_reload.h`, `plat_reload_{win,none}.c` | `core` | `clack_server --reload` on Windows: a named event per hub. |
 | `src/platform/plat_idle.c`, `plat_idle_wayland.c` | `core` (client only) | Milliseconds since last input (see §6). |
 | `src/platform/plat_url_scheme.*` | `core` (client only) | `clack --register-url-handler`. |
 | `src/platform/plat_toast_xml.c`, `plat_toast_win.c` | `core` (client only) | Windows toasts. The XML builder is portable, so its tests run on every OS. |
@@ -206,13 +208,26 @@ pasted link.
 
 ## 7. Server differences on Windows
 
-- `SIGHUP` does not exist. To reload the configuration, set the named event
-  `Local\ClackServerReload` from the same login session.
+- `SIGHUP` does not exist. Run `clack_server --reload` with the same `--config`
+  (or `--db`) as the hub, from the same folder if the database path is relative.
+  It checks the file first, then signals the hub that uses that database. It
+  also reaches a hub in another session, such as a service. Only the hub's own
+  account, SYSTEM and administrators may do this; use an elevated prompt if the
+  hub runs elevated or under another account.
 - Ctrl+C and `SIGTERM` stop the hub cleanly.
 - The data files keep their POSIX permission bits on macOS/Linux (`0600`
-  for the database, `0700` for data directories). On Windows the files
-  inherit the ACL of the directory they are in; put the server's working
-  directory inside the service account's profile.
+  for the database, `0700` for data directories). On Windows the
+  server restricts the same files and folders with access lists:
+  - Broad groups (Everyone, Users, Authenticated Users, Domain Users, all
+    services) lose access, and nothing is inherited from the parent folder.
+  - The hub's account and SYSTEM get full access. Administrators and any account
+    or service that had its own entry keep it, so an operator can still run
+    commands on a hub that runs as a service.
+  - This covers the database with its `-wal` and `-shm` files, the attachment and
+    segment folders, and backups. The folder that holds the database is left
+    alone, because it may hold other files.
+  - If access cannot be restricted (a FAT drive, or a folder the hub's account may
+    not manage), the log says so and the hub still starts.
 - The UDP call relay disables `SIO_UDP_CONNRESET`, so one client's ICMP
   "port unreachable" does not break the relay socket for everyone.
 
@@ -228,7 +243,8 @@ pasted link.
 
 `tools/ci/smoke.sh` checks the client's command line, refuses a smuggled
 option after `--url-handler`, creates a hub database in an empty directory,
-mints an invite and fetches `/healthz` over loopback.
+mints an invite, fetches `/healthz` over loopback and reloads the configuration
+of the running hub.
 
 Some tests are POSIX-only and are not built on Windows: the loopback hub
 integration tests (`test_hub`, `test_part8`–`test_part16`). The code they
@@ -250,8 +266,8 @@ release (see [`release_checklist.md`](release_checklist.md)):
 ## Part 20 Updates: Windows ARM64, ACLs, Live Reload & Wayland Idle
 
 - **Windows ARM64 & Optional MSVC (`CMakePresets.json`, `CMakeLists.txt`):** Added `windows-arm64-debug` and `windows-arm64-release` presets (MSYS2 `CLANGARM64`) and MSVC warning flag support (`/W4 /WX`) alongside MinGW-w64 UCRT64.
-- **Tightened Windows Data-Directory ACLs (`src/platform/plat_fs.c`):** `plat_mkdir_private`, `plat_chmod_private_dir`, and `plat_chmod_private_file` now apply a protected DACL (`D:P(A;OICI;GA;;;OW)(A;OICI;GA;;;SY)`) via `SetNamedSecurityInfoW` so only the owning user and SYSTEM can access local databases and secret files.
-- **Windows `clack_server` Live Reload (`server/main.c`):** Added a named Win32 event (`Local\ClackServerReload`) and waiter thread equivalent to POSIX `SIGHUP`.
+- **Windows data-folder permissions:** the first version granted access to the owner and SYSTEM only, which could lock out a hub running as a service. It was replaced by `src/platform/plat_acl_win.c` (see §7).
+- **Windows live reload:** the first version used one event that only worked within a login session. It was replaced by `clack_server --reload` (see §7).
 - **Portable Unit Tests on Windows:** Ported `test_unfurl`, `test_reminders`, `test_segment_log`, and `test_server_config` away from POSIX-only headers/APIs and enabled them on Windows CI.
 - **Wayland `ext-idle-notify-v1`:** Added a first fallback that always reported 0 ms. It was replaced by `src/platform/plat_idle_wayland.c` (see §6).
 - **Automated Desktop Smoke Checks:** Added `tools/ci/smoke_desktop.sh` covering CLI/hub smoke, sign-in/E2EE, calls/huddles, VS Code theme import, attachments, notifications, and HiDPI text caching.

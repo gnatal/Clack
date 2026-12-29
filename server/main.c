@@ -12,6 +12,9 @@
 #include "ops/hub_status.h"
 #include "net/protocol.h"
 #include "platform/plat_proc.h"
+#include "platform/plat_reload.h"
+
+#define SERVER_RELOAD_NAME_CHARS (2u * CRYPTO_SHA256_BYTES + 1u)
 
 typedef enum {
     SERVER_RUN,
@@ -30,6 +33,7 @@ typedef enum {
     SERVER_VERIFY_EXPORT,
     SERVER_SCIM_TOKEN,
     SERVER_STATUS,
+    SERVER_RELOAD,
 } ServerCommand;
 
 typedef struct {
@@ -79,13 +83,14 @@ static void server_print_usage(const char *program) {
             "  --verify-export <zip>  Check an export archive against its manifest\n"
             "  --scim-token           Print a new SCIM bearer token and the hash for [scim] token_hash\n"
             "  --status               Fetch /healthz and /metrics from the admin listener and print a summary\n"
+            "  --reload               Windows: make the running hub re-read its configuration\n"
             "\n"
             "Commands (stop the hub first):\n"
             "  --export <file.zip> [--export-user <name>]\n"
             "                         Slack-compatible JSON export (E2EE content stays encrypted)\n"
             "  --version | --help\n"
             "\n"
-            "Signals: SIGHUP reloads rate limits, registration and the TLS certificate.\n\n",
+            "SIGHUP (Windows: --reload) reloads rate limits, registration and the TLS certificate.\n\n",
             program, program);
     server_config_print_help(stderr);
 }
@@ -122,6 +127,7 @@ static const CommandFlag COMMAND_FLAGS[] = {
     {"--verify-export", SERVER_VERIFY_EXPORT, true},
     {"--scim-token", SERVER_SCIM_TOKEN, false},
     {"--status", SERVER_STATUS, false},
+    {"--reload", SERVER_RELOAD, false},
 };
 
 static int server_take_command(ServerArgs *args, int argc, char **argv, int i) {
@@ -305,60 +311,76 @@ static int server_backup(const ServerConfig *config, const char *dir, bool is_ve
     return EXIT_SUCCESS;
 }
 
-#if defined(_WIN32)
-#include <windows.h>
-
-static HANDLE g_win_reload_event = NULL;
-static HANDLE g_win_stop_event = NULL;
-static HANDLE g_win_reload_thread = NULL;
-
-static DWORD WINAPI server_win_reload_loop(LPVOID param) {
-    (void)param;
-    HANDLE handles[2] = {g_win_stop_event, g_win_reload_event};
-    for (;;) {
-        DWORD rc = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
-        if (rc == WAIT_OBJECT_0 + 1u) {
-            if (g_hub != NULL) {
-                hub_request_reload(g_hub);
-            }
-            continue;
-        }
-        break;
+static ErrCode server_reload_name(const ServerConfig *config, char out[SERVER_RELOAD_NAME_CHARS]) {
+    char identity[4096];
+    ErrCode err = plat_reload_identity(config->db_path, identity, sizeof(identity));
+    if (err != ERR_OK) {
+        return err;
     }
-    return 0;
+    uint8_t digest[CRYPTO_SHA256_BYTES];
+    crypto_sha256((ByteSlice){.ptr = (const uint8_t *)identity, .len = strlen(identity)}, digest);
+    for (size_t i = 0; i < sizeof(digest); i++) {
+        snprintf(&out[2u * i], 3, "%02x", (unsigned)digest[i]);
+    }
+    return ERR_OK;
+}
+
+static int server_reload(const ServerConfig *config) {
+    char name[SERVER_RELOAD_NAME_CHARS];
+    ErrCode err = server_reload_name(config, name);
+    if (err == ERR_OK) {
+        err = plat_reload_signal(name);
+    }
+    if (err == ERR_OK) {
+        printf("Asked the hub using %s to reload. Its log says whether the settings were applied.\n", config->db_path);
+        return EXIT_SUCCESS;
+    }
+    if (err == ERR_UNAVAILABLE) {
+        fprintf(stderr, "--reload is for Windows; here use: systemctl reload clack-server, or kill -HUP <pid>\n");
+    } else if (err == ERR_NOT_FOUND) {
+        fprintf(stderr, "no running hub uses the database %s\n", config->db_path);
+    } else if (err == ERR_FORBIDDEN) {
+        fprintf(stderr, "not allowed to signal the hub; run this as administrator\n");
+    } else {
+        fprintf(stderr, "could not signal the hub: %s\n", err_str(err));
+    }
+    return EXIT_FAILURE;
+}
+
+#if defined(_WIN32)
+static void server_on_reload(void *userdata) {
+    hub_request_reload(userdata);
+}
+
+static PlatReload *server_listen_for_reload(Hub *hub, const ServerConfig *config) {
+    char name[SERVER_RELOAD_NAME_CHARS];
+    PlatReload *reload = NULL;
+    ErrCode err = server_reload_name(config, name);
+    if (err == ERR_OK) {
+        err = plat_reload_listen(name, server_on_reload, hub, &reload);
+    }
+    if (err != ERR_OK) {
+        LOG_WARN("--reload will not reach this hub: %s", err_str(err));
+    }
+    return reload;
 }
 
 static void server_install_signals(void) {
     signal(SIGINT, server_on_signal);
     signal(SIGTERM, server_on_signal);
-    g_win_stop_event = CreateEventW(NULL, TRUE, FALSE, NULL);
-    g_win_reload_event = CreateEventW(NULL, FALSE, FALSE, L"Local\\ClackServerReload");
-    if (g_win_stop_event != NULL && g_win_reload_event != NULL) {
-        g_win_reload_thread = CreateThread(NULL, 0, server_win_reload_loop, NULL, 0, NULL);
-    }
 }
 
 static void server_restore_signals(void) {
-    if (g_win_stop_event != NULL) {
-        SetEvent(g_win_stop_event);
-    }
-    if (g_win_reload_thread != NULL) {
-        WaitForSingleObject(g_win_reload_thread, 2000);
-        CloseHandle(g_win_reload_thread);
-        g_win_reload_thread = NULL;
-    }
-    if (g_win_reload_event != NULL) {
-        CloseHandle(g_win_reload_event);
-        g_win_reload_event = NULL;
-    }
-    if (g_win_stop_event != NULL) {
-        CloseHandle(g_win_stop_event);
-        g_win_stop_event = NULL;
-    }
     signal(SIGINT, SIG_DFL);
     signal(SIGTERM, SIG_DFL);
 }
 #else
+static PlatReload *server_listen_for_reload(Hub *hub, const ServerConfig *config) {
+    (void)hub;
+    (void)config;
+    return NULL;
+}
+
 static void server_install_signals(void) {
     struct sigaction action = {0};
     action.sa_handler = server_on_signal;
@@ -544,8 +566,10 @@ static int server_run(ServerArgs *args, const ServerConfig *config) {
     server_announce(hub, config);
     g_hub = hub;
     server_install_signals();
+    PlatReload *reload = server_listen_for_reload(hub, config);
     err = hub_run(hub);
     LOG_INFO("hub stopping");
+    plat_reload_close(&reload);
     server_restore_signals();
     g_hub = NULL;
     hub_destroy(&hub);
@@ -570,6 +594,7 @@ static int server_dispatch(ServerArgs *args, const ServerConfig *config) {
     case SERVER_VERIFY_EXPORT: return server_verify_export(args->argument);
     case SERVER_SCIM_TOKEN: return server_scim_token();
     case SERVER_STATUS: return server_status(config);
+    case SERVER_RELOAD: return server_reload(config);
     }
     return EXIT_FAILURE;
 }

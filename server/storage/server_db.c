@@ -7,6 +7,7 @@
 
 #include "core/log.h"
 #include "platform/plat_fs.h"
+#include "platform/plat_paths.h"
 #include "storage/server_db_internal.h"
 
 static const SdbStmtSql SDB_CORE_SQL[] = {
@@ -78,6 +79,17 @@ ErrCode sdb_exec(ServerDb *db, const char *sql) {
     return ERR_OK;
 }
 
+static void sdb_make_private(const char *path) {
+    static const char *const SUFFIXES[] = {"", "-wal", "-shm"};
+    char file[PLAT_PATH_MAX_BYTES + 8u];
+    for (size_t i = 0; i < sizeof(SUFFIXES) / sizeof(SUFFIXES[0]); i++) {
+        int n = snprintf(file, sizeof(file), "%s%s", path, SUFFIXES[i]);
+        if (n > 0 && (size_t)n < sizeof(file) && plat_path_exists(file)) {
+            plat_chmod_private_file(file);
+        }
+    }
+}
+
 ErrCode sdb_open(const char *path, ServerDb **out_db) {
     if (path == NULL || out_db == NULL) {
         return ERR_INVALID_ARG;
@@ -104,6 +116,9 @@ ErrCode sdb_open(const char *path, ServerDb **out_db) {
     }
     if (err == ERR_OK) {
         err = sdb_prepare_all(db);
+    }
+    if (err == ERR_OK && path[0] != ':') {
+        sdb_make_private(path);
     }
     if (err != ERR_OK) {
         sdb_close(&db);
@@ -254,6 +269,7 @@ ErrCode sdb_backup_to(ServerDb *db, const char *dest_path) {
         sqlite3_close(dest);
         return ERR_IO;
     }
+    plat_chmod_private_file(dest_path);
     ErrCode err = ERR_DB;
     sqlite3_backup *backup = sqlite3_backup_init(dest, "main", db->handle, "main");
     if (backup != NULL) {

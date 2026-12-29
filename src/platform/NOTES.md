@@ -22,6 +22,14 @@ Extracted code comments for `src/platform/`, anchored by file and nearby symbol.
 ## `plat_a11y_none.c`
 - **File overview:** Part 22: platforms without a screen-reader bridge. Keyboard focus navigation still works there; only the OS-level tree is missing.
 
+## `plat_acl_win.c`
+- **File overview:** The Windows counterpart of chmod 0700 / 0600: takes access away from broad groups and stops inheritance.
+- `static bool acl_is_specific_account(PSID sid) {` — An allow-list, so an unknown group loses access. Kept: SYSTEM, LocalService, NetworkService, Administrators, single services (`S-1-5-80-…`, but not "all services"), Entra ID accounts, owner rights, and local or domain accounts except Guest and the "every user / guest / computer" groups. A group that an administrator added by name is kept.
+- `static bool acl_should_keep(` — Entries of named accounts stay because the hub and the operator are often different accounts: replacing the list with only the current user would let `--create-invite` lock a service out of its own database. Deny entries only take access away, so they stay too.
+- `scan->has_dropped = old == NULL;` — A missing list means everyone has full access.
+- `DWORD plat_win_private_acl(` — Works in memory only, so the rules can be tested under Wine. No list in `out_acl` means nothing to change; writing a folder's list walks every file below it, which would slow each start of a hub with many attachments.
+- `((ACE_HEADER *)copy)->AceFlags &= (BYTE)~INHERITED_ACE;` — Inheritance ends here, so copied entries become the object's own.
+
 ## `plat_dl.c`
 - `DWORD flags = LOAD_LIBRARY_SEARCH_DEFAULT_DIRS;` — LOAD_LIBRARY_SEARCH_DEFAULT_DIRS keeps the current directory out of the search order (DLL planting); the application folder is included.
 - `return dlopen(path_utf8, RTLD_NOW | RTLD_LOCAL);` — RTLD_LOCAL: FFmpeg's symbols do not leak into later dlsym(RTLD_DEFAULT).
@@ -38,7 +46,7 @@ Extracted code comments for `src/platform/`, anchored by file and nearby symbol.
 ## `plat_fs.c`
 - `#if defined(_WIN32)` — Windows
 - `static bool plat_widen(const char *utf8, wchar_t out[PLAT_WPATH_CHARS]) {` — UTF-8 -> UTF-16 into a fixed buffer. Invalid UTF-8 or an overlong path fails (EINVAL / ENAMETOOLONG) instead of being mangled into another name.
-- `static void plat_win_restrict_acl(const wchar_t *wpath) {` — Part 20: tighten Windows data-directory and secret-file ACLs to owner + SYSTEM only (protected DACL, matching POSIX 0700 / 0600).
+- `static void plat_win_restrict(const char *path, bool is_dir) {` — The rules are in `plat_acl_win.c`. A failure is logged and not fatal: the hub may run on a FAT drive.
 - `return plat_widen(path, wpath) && _wstat64(wpath, &st) == 0 && S_ISDIR(st.st_mode) && _wacces...` — _waccess checks only the read-only attribute (mode 2 = write); X_OK does not exist on Windows.
 - `if (!MoveFileExW(wfrom, wto, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {` — Unlike rename(2), _wrename fails when `to` exists; atomic replace is what every caller (write temp file, then rename over) relies on.
 - `bool has_b = strchr(mode, 'b') != NULL;` — 'b' goes right after r/w/a: "wx" becomes "wbx" (C11 wants 'x' last).
@@ -54,14 +62,14 @@ Extracted code comments for `src/platform/`, anchored by file and nearby symbol.
 - `#define PLAT_O_BINARY   O_BINARY` — Windows opens files in text mode unless told otherwise, which rewrites "\n" and stops at 0x1A: every open here is binary.
 - `#define PLAT_O_NOFOLLOW 0` — No symlink to refuse to follow: creating one needs a privilege ordinary users lack, and the data directories are per user.
 - `#define PLAT_O_NONBLOCK 0` — No FIFOs to hang on.
-- `#define PLAT_MODE_PRIVATE_FILE 0600` — Owner read/write (0600) for new files; Windows ignores it (the per-user profile directory's ACL already keeps other accounts out).
+- `#define PLAT_MODE_PRIVATE_FILE 0600` — Owner read/write (0600) for new files. Windows ignores it: a new file inherits the access list of its folder.
 - `int plat_open(const char *path, int flags, int mode);` — open(2). PLAT_O_BINARY is added automatically. -1 with errno set.
 - `int plat_lock_exclusive(int fd);` — Takes an advisory exclusive lock on an open file without blocking: 0, or -1 with errno EWOULDBLOCK when another process (or open) holds it. The lock ends when fd is closed (Part 22: one writer per segment directory).
 - `ssize_t plat_read(int fd, void *buf, size_t len);` — read/write that accept any size_t (Windows takes unsigned int) and retry on EINTR. They may still return short counts.
 - `ssize_t plat_pread(int fd, void *buf, size_t len, uint64_t offset);` — Positioned I/O that leaves the file offset alone on POSIX. On Windows the offset moves; no caller mixes them with read/write on one descriptor.
 - `int plat_lstat(const char *path, PlatStat *out);` — lstat: does not follow a final symlink (plain stat on Windows).
 - `int plat_mkdir_private(const char *path);` — mkdir with mode 0700 on POSIX. EEXIST is reported like mkdir(2).
-- `void plat_chmod_private_dir(const char *path);` — chmod 0700 / 0600; no-op on Windows (see above).
+- `void plat_chmod_private_dir(const char *path);` — chmod 0700 / 0600; on Windows an access list (`plat_acl_win.c`).
 - `int plat_rename(const char *from, const char *to);` — Replaces `to` if it exists, on Windows too (MoveFileEx REPLACE_EXISTING).
 - `bool plat_dir_is_writable(const char *path);` — An existing directory this process may create files in.
 - `FILE *plat_fopen(const char *path, const char *mode);` — fopen with UTF-8 paths. "b" is implied: every stream is binary.
@@ -215,6 +223,12 @@ Extracted code comments for `src/platform/`, anchored by file and nearby symbol.
 - `bool plat_find_program(const char *name, char *out, size_t cap);` — Absolute path of an executable from PATH (absolute entries only) or the Homebrew folders. Always false on Windows.
 - `ErrCode plat_run_filter(const char *const argv[], const PlatFilterRun *run, size_t *out_len);` — Runs argv with `input` on stdin and collects stdout, NUL-terminated and cut at `out_cap`; stderr is discarded. Blocking: worker threads only. ERR_IO for a non-zero exit, ERR_TIMEOUT after `timeout_ms`, ERR_UNAVAILABLE if it cannot start or `should_cancel` turns true. The child has always exited or been killed when this returns.
 - `void plat_server_process_setup(void);` — Process-wide setup for a long-running server: ignore SIGPIPE and raise the open-file limit to 4096 where the OS has such limits (POSIX); starts Winsock on Windows. Safe to call more than once.
+
+## `plat_reload_win.c`
+- `ErrCode plat_reload_identity(` — One spelling per file: absolute and lowercase, as Windows ignores case. Symbolic links and mapped drives are not resolved.
+- `"Global\\ClackServerReload-%s"` — Global, because a service and its operator are in different sessions. Creating a global event needs no privilege.
+- `static HANDLE reload_create_event(` — By default an event made by a service is closed to other administrators, so access is given explicitly.
+- `return (GetLastError() == ERROR_ACCESS_DENIED) ? ERR_FORBIDDEN : ERR_NOT_FOUND;` — An elevated hub also refuses a non-elevated prompt of the same user.
 
 ## `plat_time.c`
 - `int32_t days = 0;` — Both describe one instant, so they are at most one calendar day apart: a year change means the day of year wrapped around.

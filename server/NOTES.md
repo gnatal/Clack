@@ -39,7 +39,9 @@ Each folder has its own `NOTES.md` with the notes for its files.
 - `int n = server_config_flag_is_switch(argv[i]) ? 1 : 2;` — A settings flag and (unless it is a switch) its value.
 - `static int server_reset_code(const ServerConfig *config, const char *user_name) {` — Commands
 - `#if defined(_WIN32)` — Running the hub
-- `static HANDLE g_win_reload_event = NULL;` — Part 20: Windows live-reload mechanism (equivalent to POSIX SIGHUP). A named event ("Local\\ClackServerReload") wakes a tiny waiter thread that calls hub_request_reload(g_hub). Operators run `clack_server --reload`.
+- `static ErrCode server_reload_name(` — The hub is found by its database, the one thing two hubs cannot share. Hashed because event names are short and cannot contain backslashes.
+- `static int server_reload(` — The configuration was already loaded by `main`, so a broken file is reported to the operator and the hub is not signalled.
+- `plat_reload_close(&reload);` — Joins the waiting thread, so it cannot touch the hub after `hub_destroy`.
 - `uint8_t key[AUTH_IDENTITY_PUBLIC_BYTES];` — Part 16: the public key federation peers pin ([federation] peers).
 - `printf("\nNo accounts yet. First invite (1 use, valid 7 days, shown only now):\n\n    ");` — Printed (not logged) once, so the first admin can join.
 - `static bool server_parse_role(const char *text, ProtoRole *out) {` — Part 21 commands

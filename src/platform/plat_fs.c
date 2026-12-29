@@ -6,10 +6,11 @@
 #include <string.h>
 
 #if defined(_WIN32)
-#include <aclapi.h>
 #include <direct.h>
-#include <sddl.h>
 #include <windows.h>
+
+#include "core/log.h"
+#include "platform/plat_acl_win.h"
 #else
 #include <dirent.h>
 #include <sys/file.h>
@@ -123,22 +124,16 @@ int plat_fstat(int fd, PlatStat *out) {
     return _fstat64(fd, out);
 }
 
-static void plat_win_restrict_acl(const wchar_t *wpath) {
-    PSECURITY_DESCRIPTOR sd = NULL;
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            L"D:P(A;OICI;GA;;;OW)(A;OICI;GA;;;SY)", SDDL_REVISION_1, &sd, NULL) ||
-        sd == NULL) {
+static void plat_win_restrict(const char *path, bool is_dir) {
+    wchar_t wpath[PLAT_WPATH_CHARS];
+    if (!plat_widen(path, wpath)) {
         return;
     }
-    BOOL dacl_present = FALSE;
-    BOOL dacl_defaulted = FALSE;
-    PACL dacl = NULL;
-    if (GetSecurityDescriptorDacl(sd, &dacl_present, &dacl, &dacl_defaulted) && dacl_present && dacl != NULL) {
-        (void)SetNamedSecurityInfoW((LPWSTR)wpath, SE_FILE_OBJECT,
-                                    DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-                                    NULL, NULL, dacl, NULL);
+    DWORD rc = plat_win_make_private(wpath, is_dir);
+    if (rc != ERROR_SUCCESS) {
+        LOG_WARN("could not restrict access to %s (Windows error %lu); other accounts on this computer may read it",
+                 path, rc);
     }
-    LocalFree(sd);
 }
 
 int plat_mkdir_private(const char *path) {
@@ -148,16 +143,13 @@ int plat_mkdir_private(const char *path) {
     }
     int rc = _wmkdir(wpath);
     if (rc == 0) {
-        plat_win_restrict_acl(wpath);
+        plat_win_restrict(path, true);
     }
     return rc;
 }
 
 void plat_chmod_private_dir(const char *path) {
-    wchar_t wpath[PLAT_WPATH_CHARS];
-    if (plat_widen(path, wpath)) {
-        plat_win_restrict_acl(wpath);
-    }
+    plat_win_restrict(path, true);
 }
 
 bool plat_dir_is_writable(const char *path) {
@@ -167,10 +159,7 @@ bool plat_dir_is_writable(const char *path) {
 }
 
 void plat_chmod_private_file(const char *path) {
-    wchar_t wpath[PLAT_WPATH_CHARS];
-    if (plat_widen(path, wpath)) {
-        plat_win_restrict_acl(wpath);
-    }
+    plat_win_restrict(path, false);
 }
 
 int plat_unlink(const char *path) {

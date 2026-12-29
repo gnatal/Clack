@@ -203,6 +203,7 @@ SQLite database, segment log, blob store, backups and retention.
 - `static void seg_remove_stale_tmp(const SegmentLog *log, const char *name) {` — A compaction interrupted by a crash leaves "<segment>.tmp"; the segment itself is intact, so the temp file is simply removed.
 
 ## `server_db.c`
+- `static void sdb_make_private(const char *path) {` — The WAL holds recent rows and exists only once the database is in use. SQLite gives it the database's mode on POSIX but not its access list on Windows, so it is restricted here.
 - **File overview:** Core of the ServerDb repository layer: open/close (WAL, foreign keys, migrations), the prepared-statement registry (`SDB_TABLES`: every repository's `SdbStmtSql` list is prepared into one cache; an id registered twice or never registered fails `sdb_open`), transactions, backup, integrity check and the shared bind/column helpers.
 - `{SDB_STMT_META_GET,` — --- Part 5: accounts and profiles ---
 - `ErrCode sdb_exec(ServerDb *db, const char *sql) {` — Open / migrate

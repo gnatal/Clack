@@ -85,9 +85,9 @@ The TOML reader is a deliberately strict subset:
 | `[limits]` | `user_byte_quota`, `rate_burst`, `rate_per_sec`, `register_burst`, `register_per_sec` |
 | `[log]` | `level` (`debug` \| `info` \| `warn` \| `error`) |
 
-### Live reload (SIGHUP)
+### Live reload
 
-`systemctl reload clack-server`, `docker compose kill -s HUP clack` or `kill -HUP <pid>` re-reads every source. These settings change without dropping a connection:
+`systemctl reload clack-server`, `docker compose kill -s HUP clack`, `kill -HUP <pid>` or, on Windows, `clack_server --config <file> --reload` re-reads every source. These settings change without dropping a connection:
 
 - `registration`, `member_invites`, `handle_suffixes`;
 - the TLS certificate and key;
