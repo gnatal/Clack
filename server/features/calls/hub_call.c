@@ -6,7 +6,7 @@
 #include "features/channels/channels_api.h"
 #include "features/calls/calls_api.h"
 #include "features/calls/calls_internal.h"
-#include "platform/plat_net.h"
+#include "platform/plat_udp.h"
 
 bool hub_call_conn_is_chat(const HubConn *conn) {
     return conn != NULL && conn->user_index >= 0 && !conn->should_close && !conn->is_data;
@@ -61,14 +61,14 @@ static void hub_call_clear(HubCall *call) {
     memset(call, 0, sizeof(*call));
 }
 
-static uint32_t hub_conn_observed_ip_be(const HubConn *conn) {
-    struct sockaddr_in addr = {0};
-    socklen_t len = (socklen_t)sizeof(addr);
-    if (plat_getpeername(link_fd(conn->link), (struct sockaddr *)&addr, &len) == 0 &&
-        addr.sin_family == AF_INET) {
-        return ntohl(addr.sin_addr.s_addr);
+_Static_assert(PROTO_IP_BYTES == PLAT_UDP_IP_BYTES, "wire and socket addresses have one size");
+
+static void hub_call_direct_ip(const HubConn *conn, uint32_t local_ip_be, uint8_t out_ip[PROTO_IP_BYTES]) {
+    if (local_ip_be != 0) {
+        plat_udp_ip_from_ipv4(local_ip_be, out_ip);
+        return;
     }
-    return 0;
+    (void)plat_udp_peer_ip(link_fd(conn->link), out_ip);
 }
 
 static void hub_call_send_to_user(Hub *hub, int32_t user_index, const Packet *p) {
@@ -192,8 +192,7 @@ static void hub_call_fill_caller(Hub *hub, HubCall *call, const HubConn *conn, c
     call->caller_relay_only = p->data.call_start.relay_only;
     memcpy(call->caller_pubkey, p->data.call_start.media_pubkey, PROTO_KEY_BYTES);
     if (!call->caller_relay_only) {
-        call->caller_ip_be = (p->data.call_start.local_ip_be != 0) ? p->data.call_start.local_ip_be
-                                                                   : hub_conn_observed_ip_be(conn);
+        hub_call_direct_ip(conn, p->data.call_start.local_ip_be, call->caller_ip);
         call->caller_udp_port = p->data.call_start.udp_port;
     }
     crypto_random_bytes(call->caller_relay_token, PROTO_RELAY_TOKEN_BYTES);
@@ -219,8 +218,10 @@ static void hub_call_send_rings(Hub *hub, HubConn *conn, const HubCall *call) {
     Packet to_caller = hub_call_ring_packet(hub, call);
     hub_send(conn, &to_caller);
     Packet ring = to_caller;
-    ring.data.call_ring.peer_ip_be = call->caller_relay_only ? 0u : call->caller_ip_be;
-    ring.data.call_ring.peer_udp_port = call->caller_relay_only ? 0u : call->caller_udp_port;
+    if (!call->caller_relay_only) {
+        memcpy(ring.data.call_ring.peer_ip, call->caller_ip, PROTO_IP_BYTES);
+        ring.data.call_ring.peer_udp_port = call->caller_udp_port;
+    }
     memcpy(ring.data.call_ring.relay_token, call->callee_relay_token, PROTO_RELAY_TOKEN_BYTES);
     if (call->callee_user_index >= 0) {
         hub_call_send_to_user(hub, call->callee_user_index, &ring);
@@ -306,8 +307,7 @@ static void hub_call_answer_caller(Hub *hub, const HubCall *call, const HubConn 
     ans.data.call_answered.want_video = p->data.call_accept.want_video;
     memcpy(ans.data.call_answered.media_pubkey, p->data.call_accept.media_pubkey, PROTO_KEY_BYTES);
     if (!is_relay) {
-        ans.data.call_answered.peer_ip_be = (p->data.call_accept.local_ip_be != 0) ? p->data.call_accept.local_ip_be
-                                                                                   : hub_conn_observed_ip_be(conn);
+        hub_call_direct_ip(conn, p->data.call_accept.local_ip_be, ans.data.call_answered.peer_ip);
         ans.data.call_answered.peer_udp_port = p->data.call_accept.udp_port;
     }
     memcpy(ans.data.call_answered.relay_token, call->caller_relay_token, PROTO_RELAY_TOKEN_BYTES);
@@ -318,8 +318,10 @@ static void hub_call_confirm_callee(Hub *hub, const HubCall *call, HubConn *conn
     Packet confirm = hub_call_answered_packet(hub, call, is_relay);
     confirm.data.call_answered.want_video = call->want_video;
     memcpy(confirm.data.call_answered.media_pubkey, call->caller_pubkey, PROTO_KEY_BYTES);
-    confirm.data.call_answered.peer_ip_be = is_relay ? 0u : call->caller_ip_be;
-    confirm.data.call_answered.peer_udp_port = is_relay ? 0u : call->caller_udp_port;
+    if (!is_relay) {
+        memcpy(confirm.data.call_answered.peer_ip, call->caller_ip, PROTO_IP_BYTES);
+        confirm.data.call_answered.peer_udp_port = call->caller_udp_port;
+    }
     memcpy(confirm.data.call_answered.relay_token, call->callee_relay_token, PROTO_RELAY_TOKEN_BYTES);
     hub_send(conn, &confirm);
 }

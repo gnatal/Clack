@@ -57,6 +57,21 @@ static void test_address_for_socket(void) {
     CHECK(!plat_udp_addr_for_socket(&mapped, &only_v4, &same));
 }
 
+static void test_address_from_ip_bytes(void) {
+    uint8_t ip[PLAT_UDP_IP_BYTES] = {0};
+    PlatUdpAddr out = {0};
+    uint32_t ipv4 = 0;
+    CHECK(!plat_udp_addr_from_ip(ip, 7200, &out));
+    plat_udp_ip_from_ipv4(0xC0000207u, ip);
+    CHECK(!plat_udp_addr_from_ip(ip, 0, &out));
+    CHECK(plat_udp_addr_from_ip(ip, 7200, &out) && out.addr.ss_family == AF_INET);
+    CHECK(plat_udp_addr_get_ipv4(&out, &ipv4) && ipv4 == 0xC0000207u && plat_udp_addr_port(&out) == 7200);
+    CHECK(inet_pton(AF_INET6, "2001:db8::5", ip) == 1);
+    CHECK(plat_udp_addr_from_ip(ip, 7200, &out) && out.addr.ss_family == AF_INET6);
+    CHECK(!plat_udp_addr_get_ipv4(&out, &ipv4) && plat_udp_addr_port(&out) == 7200);
+    CHECK(!plat_udp_peer_ip(-1, ip) && !plat_udp_addr_from_ip(ip, 7200, &out));
+}
+
 static void test_resolve_refuses_bad_input(void) {
     PlatUdpAddr out = {0};
     CHECK(!plat_udp_resolve(NULL, 7200, &out));
@@ -71,6 +86,7 @@ int main(void) {
     }
     RUN_TEST(test_dual_stack_round_trip);
     RUN_TEST(test_address_for_socket);
+    RUN_TEST(test_address_from_ip_bytes);
     RUN_TEST(test_resolve_refuses_bad_input);
     return test_finish("platform_udp");
 }

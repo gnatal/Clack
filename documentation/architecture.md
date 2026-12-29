@@ -276,8 +276,9 @@ core  ◀── crypto (crypto, auth) ◀── net (protocol, link, transport, 
 * The avatar crop editor pans with the pointer only (zoom also has buttons)
   and does not rotate: EXIF orientation is dropped with the rest of the
   metadata.
-* Direct (peer-to-peer) call media is IPv4 only. Everything else, including
-  relayed calls, also works over IPv6.
+* The hub knows one address per person, IPv4 or IPv6: the one their chat
+  connection uses. A call where neither side can reach the other's address goes
+  through the relay, even if another address would have worked.
 * Text selection is per field: the input line and the feed each keep their
   own, and starting one clears the other. There is no word-wise movement
   (Alt/Ctrl+arrows) yet.

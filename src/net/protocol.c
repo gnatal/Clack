@@ -1373,7 +1373,7 @@ static void proto_write_call_body(Writer *w, const Packet *p) {
         writer_u8(w, p->data.call_ring.want_video ? 1u : 0u);
         writer_u8(w, p->data.call_ring.relay_only ? 1u : 0u);
         writer_bytes(w, p->data.call_ring.media_pubkey, PROTO_KEY_BYTES);
-        writer_u32(w, p->data.call_ring.peer_ip_be);
+        writer_bytes(w, p->data.call_ring.peer_ip, PROTO_IP_BYTES);
         writer_u16(w, p->data.call_ring.peer_udp_port);
         writer_u16(w, p->data.call_ring.relay_udp_port);
         writer_bytes(w, p->data.call_ring.relay_token, PROTO_RELAY_TOKEN_BYTES);
@@ -1384,7 +1384,7 @@ static void proto_write_call_body(Writer *w, const Packet *p) {
         writer_u8(w, p->data.call_answered.want_video ? 1u : 0u);
         writer_u8(w, p->data.call_answered.relay_only ? 1u : 0u);
         writer_bytes(w, p->data.call_answered.media_pubkey, PROTO_KEY_BYTES);
-        writer_u32(w, p->data.call_answered.peer_ip_be);
+        writer_bytes(w, p->data.call_answered.peer_ip, PROTO_IP_BYTES);
         writer_u16(w, p->data.call_answered.peer_udp_port);
         writer_u16(w, p->data.call_answered.relay_udp_port);
         writer_bytes(w, p->data.call_answered.relay_token, PROTO_RELAY_TOKEN_BYTES);
@@ -2581,7 +2581,7 @@ static bool reader_call_to_client(Reader *r, Packet *p) {
                reader_bool(r, &p->data.call_ring.want_video) &&
                reader_bool(r, &p->data.call_ring.relay_only) &&
                reader_fixed_bytes(r, p->data.call_ring.media_pubkey, PROTO_KEY_BYTES) &&
-               reader_u32(r, &p->data.call_ring.peer_ip_be) &&
+               reader_fixed_bytes(r, p->data.call_ring.peer_ip, PROTO_IP_BYTES) &&
                reader_u16(r, &p->data.call_ring.peer_udp_port) &&
                reader_u16(r, &p->data.call_ring.relay_udp_port) &&
                reader_fixed_bytes(r, p->data.call_ring.relay_token, PROTO_RELAY_TOKEN_BYTES);
@@ -2591,7 +2591,7 @@ static bool reader_call_to_client(Reader *r, Packet *p) {
                reader_bool(r, &p->data.call_answered.want_video) &&
                reader_bool(r, &p->data.call_answered.relay_only) &&
                reader_fixed_bytes(r, p->data.call_answered.media_pubkey, PROTO_KEY_BYTES) &&
-               reader_u32(r, &p->data.call_answered.peer_ip_be) &&
+               reader_fixed_bytes(r, p->data.call_answered.peer_ip, PROTO_IP_BYTES) &&
                reader_u16(r, &p->data.call_answered.peer_udp_port) &&
                reader_u16(r, &p->data.call_answered.relay_udp_port) &&
                reader_fixed_bytes(r, p->data.call_answered.relay_token, PROTO_RELAY_TOKEN_BYTES);

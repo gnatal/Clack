@@ -120,7 +120,8 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 - `uint8_t dummy[16] = {1};` — Verify dropped-frame detection triggers keyframe request signal.
 
 ## `test_call_engine.c`
-- `static bool peer_start(PeerRig *rig) {` — The other end of the call is a bare loopback socket with its own `MediaCrypto`, so the test reads and forges real encrypted datagrams.
+- `static void test_direct_call_over_ipv6(void) {` — A direct call to [::1] stays direct while packets arrive, moves to the relay when they stop, and returns when they come back.
+- `static bool peer_start_on(PeerRig *rig, PlatUdpScope scope, uint16_t relay_port) {` — The other end of the call is a bare loopback socket with its own `MediaCrypto`, so the test reads and forges real encrypted datagrams.
 - `peer_send_stroke(&rig, &bad, 3u);` — Correctly sealed but with trailing bytes: a hostile peer has valid keys, so the decoder must refuse it.
 - `static void test_state_privacy_and_hotplug(void) {` — Verifies: 1. Hardware capture handles are strictly closed in IDLE and OUTGOING states. 2. Relay-Only privacy mode suppresses local UDP port advertisement (0). 3. Mid-call hot-plug removal events (mic, speaker, camera) and permission denials are handled gracefully without crashing or leaking memory.
 - `CallSnapshot snap = call_engine_snapshot(engine);` — Hardware must be strictly closed in IDLE.

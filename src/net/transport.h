@@ -622,7 +622,7 @@ typedef struct {
             bool want_video;
             bool relay_only;
             uint8_t media_pubkey[PROTO_KEY_BYTES];
-            uint32_t peer_ip_be;
+            uint8_t peer_ip[PROTO_IP_BYTES];
             uint16_t peer_udp_port;
             uint16_t relay_udp_port;
             uint8_t relay_token[PROTO_RELAY_TOKEN_BYTES];
@@ -633,7 +633,7 @@ typedef struct {
             bool want_video;
             bool relay_only;
             uint8_t media_pubkey[PROTO_KEY_BYTES];
-            uint32_t peer_ip_be;
+            uint8_t peer_ip[PROTO_IP_BYTES];
             uint16_t peer_udp_port;
             uint16_t relay_udp_port;
             uint8_t relay_token[PROTO_RELAY_TOKEN_BYTES];

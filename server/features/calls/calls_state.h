@@ -51,7 +51,7 @@ typedef struct {
     bool caller_relay_only;
     bool callee_relay_only;
     uint8_t caller_pubkey[PROTO_KEY_BYTES];
-    uint32_t caller_ip_be;
+    uint8_t caller_ip[PROTO_IP_BYTES];
     uint16_t caller_udp_port;
     uint8_t caller_relay_token[PROTO_RELAY_TOKEN_BYTES];
     uint8_t callee_relay_token[PROTO_RELAY_TOKEN_BYTES];

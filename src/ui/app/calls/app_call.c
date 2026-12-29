@@ -340,7 +340,7 @@ static void app_call_on_answered(AppState *state, const NetEvent *evt) {
     params.want_video = c->want_video;
     params.relay_only = evt->data.call_answered.relay_only || c->relay_only_pref;
     memcpy(params.peer_pubkey, evt->data.call_answered.media_pubkey, PROTO_KEY_BYTES);
-    params.peer_ip_be = evt->data.call_answered.peer_ip_be;
+    memcpy(params.peer_ip, evt->data.call_answered.peer_ip, PROTO_IP_BYTES);
     params.peer_udp_port = evt->data.call_answered.peer_udp_port;
     params.hub_host = state->config.server_host;
     params.relay_udp_port = evt->data.call_answered.relay_udp_port;

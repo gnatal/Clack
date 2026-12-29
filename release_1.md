@@ -104,7 +104,7 @@ Follow [`documentation/release_checklist.md`](documentation/release_checklist.md
 
 - [x] Stop accepting unencrypted messages from people in named channels. Older clients and `loadgen` still send them.
 - [x] **Detect when the local database is replaced by an older copy.** The database and the OS keychain both hold a generation number that rises on every open and close. An older file is set aside, a banner says so, and history loads again from the server. Tested on macOS with an in-memory keychain; see [`documentation/sender_keys.md`](documentation/sender_keys.md#older-copies-of-the-file).
-- [ ] Direct calls over IPv6. They work today, but only through the server's relay.
+- [x] **Direct calls over IPv6.** The server passes on each caller's IPv4 or IPv6 address (protocol v21), and a call that loses its direct path moves to the relay. Tested on loopback only, not yet between two real IPv6 networks; see [`documentation/realtime_media.md`](documentation/realtime_media.md#2-nat-traversal-stun-lite-and-zero-knowledge-udp-relay-turn-equivalent).
 
 ## 7. Enterprise self-hosting
 

@@ -76,7 +76,7 @@ typedef struct {
     bool want_video;
     bool relay_only;
     uint8_t peer_pubkey[PROTO_KEY_BYTES];
-    uint32_t peer_ip_be;
+    uint8_t peer_ip[PROTO_IP_BYTES];
     uint16_t peer_udp_port;
     const char *hub_host;
     uint16_t relay_udp_port;

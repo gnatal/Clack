@@ -61,6 +61,55 @@ bool plat_udp_addr_get_ipv4(const PlatUdpAddr *addr, uint32_t *out_ip_host_order
     return true;
 }
 
+bool plat_udp_addr_from_ip(const uint8_t ip[PLAT_UDP_IP_BYTES], uint16_t port, PlatUdpAddr *out_addr) {
+    static const uint8_t NO_IP[PLAT_UDP_IP_BYTES] = {0};
+    if (port == 0 || memcmp(ip, NO_IP, sizeof(NO_IP)) == 0) {
+        return false;
+    }
+    struct sockaddr_in6 sin6 = {0};
+    sin6.sin6_family = AF_INET6;
+    sin6.sin6_port = htons(port);
+    memcpy(&sin6.sin6_addr, ip, PLAT_UDP_IP_BYTES);
+    PlatUdpAddr addr = udp_addr_from_v6(&sin6);
+    uint32_t ipv4 = 0;
+    *out_addr = plat_udp_addr_get_ipv4(&addr, &ipv4) ? plat_udp_addr_from_ipv4(ipv4, port) : addr;
+    return true;
+}
+
+void plat_udp_ip_from_ipv4(uint32_t ip_host_order, uint8_t out_ip[PLAT_UDP_IP_BYTES]) {
+    uint32_t ip_be = htonl(ip_host_order);
+    memcpy(out_ip, IPV4_MAPPED_PREFIX, sizeof(IPV4_MAPPED_PREFIX));
+    memcpy(&out_ip[IPV4_MAPPED_PREFIX_BYTES], &ip_be, sizeof(ip_be));
+}
+
+static bool udp_ip_is_link_local(const uint8_t ip[PLAT_UDP_IP_BYTES]) {
+    return ip[0] == 0xFEu && (ip[1] & 0xC0u) == 0x80u;
+}
+
+bool plat_udp_peer_ip(int connected_fd, uint8_t out_ip[PLAT_UDP_IP_BYTES]) {
+    memset(out_ip, 0, PLAT_UDP_IP_BYTES);
+    PlatUdpAddr peer = {.len = (socklen_t)sizeof(peer.addr)};
+    if (plat_getpeername(connected_fd, (struct sockaddr *)&peer.addr, &peer.len) != 0) {
+        return false;
+    }
+    uint32_t ipv4 = 0;
+    if (plat_udp_addr_get_ipv4(&peer, &ipv4)) {
+        plat_udp_ip_from_ipv4(ipv4, out_ip);
+        return true;
+    }
+    if (peer.addr.ss_family != AF_INET6) {
+        return false;
+    }
+    struct sockaddr_in6 sin6 = udp_addr_as_v6(&peer);
+    uint8_t ip[PLAT_UDP_IP_BYTES];
+    memcpy(ip, &sin6.sin6_addr, sizeof(ip));
+    if (udp_ip_is_link_local(ip)) {
+        return false;
+    }
+    memcpy(out_ip, ip, sizeof(ip));
+    return true;
+}
+
 uint16_t plat_udp_addr_port(const PlatUdpAddr *addr) {
     if (addr->addr.ss_family == AF_INET6) {
         return ntohs(udp_addr_as_v6(addr).sin6_port);
@@ -139,7 +188,7 @@ ErrCode plat_udp_open(PlatUdpScope scope, uint16_t port, PlatUdpSocket *out_sock
     return udp_open_family(AF_INET, false, port, out_socket);
 }
 
-static bool udp_has_route(const PlatUdpAddr *addr) {
+bool plat_udp_has_route(const PlatUdpAddr *addr) {
     int fd = plat_socket(addr->addr.ss_family, SOCK_DGRAM, 0);
     if (fd < 0) {
         return false;
@@ -157,7 +206,7 @@ static bool udp_pick_family(const struct addrinfo *list, int family, PlatUdpAddr
         PlatUdpAddr candidate = {0};
         memcpy(&candidate.addr, ai->ai_addr, (size_t)ai->ai_addrlen);
         candidate.len = (socklen_t)ai->ai_addrlen;
-        if (udp_has_route(&candidate)) {
+        if (plat_udp_has_route(&candidate)) {
             *out = candidate;
             return true;
         }

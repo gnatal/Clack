@@ -70,22 +70,32 @@ typedef struct {
     PlatUdpAddr engine_addr;
 } PeerRig;
 
-static bool peer_start(PeerRig *rig) {
+static bool peer_start_on(PeerRig *rig, PlatUdpScope scope, uint16_t relay_port) {
     uint8_t engine_key[PROTO_KEY_BYTES];
     uint32_t ip = 0;
     uint16_t port = 0;
-    if (plat_udp_open(PLAT_UDP_LOOPBACK_V4, 0, &rig->udp) != ERR_OK ||
+    if (plat_udp_open(scope, 0, &rig->udp) != ERR_OK ||
         call_engine_create(NULL, NULL, &rig->engine) != ERR_OK ||
         call_engine_prepare_outgoing(rig->engine, false, engine_key, &ip, &port) != ERR_OK ||
         media_crypto_create(CRYPTO_ROLE_SERVER, &rig->crypto) != ERR_OK) {
         return false;
     }
-    CallActiveParams params = {.call_id = PEER_CALL_ID, .is_caller = true, .peer_ip_be = LOOPBACK_IPV4,
-                               .peer_udp_port = rig->udp.port, .hub_host = "127.0.0.1"};
+    CallActiveParams params = {.call_id = PEER_CALL_ID, .is_caller = true,
+                               .peer_udp_port = rig->udp.port, .hub_host = "127.0.0.1",
+                               .relay_udp_port = relay_port};
+    if (scope == PLAT_UDP_LOOPBACK_V6) {
+        params.peer_ip[PROTO_IP_BYTES - 1u] = 1u;
+    } else {
+        plat_udp_ip_from_ipv4(LOOPBACK_IPV4, params.peer_ip);
+    }
     media_crypto_public_key(rig->crypto, params.peer_pubkey);
-    rig->engine_addr = plat_udp_addr_from_ipv4(LOOPBACK_IPV4, port);
-    return media_crypto_derive(rig->crypto, PEER_CALL_ID, engine_key) == ERR_OK &&
+    return plat_udp_addr_from_ip(params.peer_ip, port, &rig->engine_addr) &&
+           media_crypto_derive(rig->crypto, PEER_CALL_ID, engine_key) == ERR_OK &&
            call_engine_start_active(rig->engine, &params) == ERR_OK;
+}
+
+static bool peer_start(PeerRig *rig) {
+    return peer_start_on(rig, PLAT_UDP_LOOPBACK_V4, 0);
 }
 
 static void peer_stop(PeerRig *rig) {
@@ -182,6 +192,52 @@ static void test_annotations_cross_the_call(void) {
     peer_stop(&rig);
 }
 
+static bool has_ipv6_loopback(void) {
+    PlatUdpSocket probe = {.fd = -1};
+    bool is_available = plat_udp_open(PLAT_UDP_LOOPBACK_V6, 0, &probe) == ERR_OK;
+    plat_socket_close(probe.fd);
+    return is_available;
+}
+
+static bool wait_using_relay(CallEngine *engine) {
+    for (Uint64 end = SDL_GetTicks() + PEER_WAIT_MS; SDL_GetTicks() < end; SDL_Delay(5)) {
+        if (call_engine_snapshot(engine).using_relay) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void test_direct_call_over_ipv6(void) {
+    if (!has_ipv6_loopback()) {
+        fprintf(stderr, "  (no IPv6 loopback: direct IPv6 call not tested)\n");
+        return;
+    }
+    PlatUdpSocket relay = {.fd = -1};
+    CHECK(plat_udp_open(PLAT_UDP_LOOPBACK_V4, 0, &relay) == ERR_OK);
+    PeerRig rig = {0};
+    CHECK(peer_start_on(&rig, PLAT_UDP_LOOPBACK_V6, relay.port));
+    CHECK(!call_engine_snapshot(rig.engine).using_relay);
+
+    AnnotateStroke stroke = make_stroke(5u, 3000u);
+    AnnotateStroke got = {0};
+    CHECK(call_engine_send_annotation(rig.engine, &stroke) == ERR_OK);
+    CHECK(peer_wait_stroke(&rig, ANNOTATE_FREEHAND, &got) && got.stroke_id == 5u);
+    for (uint32_t i = 0; i < 20u; i++) {
+        peer_send_stroke(&rig, &stroke, 0u);
+        SDL_Delay(100);
+    }
+    CHECK(!call_engine_snapshot(rig.engine).using_relay);
+    CHECK(wait_using_relay(rig.engine));
+    peer_send_stroke(&rig, &stroke, 0u);
+    for (Uint64 end = SDL_GetTicks() + 1000u; call_engine_snapshot(rig.engine).using_relay && SDL_GetTicks() < end;) {
+        SDL_Delay(5);
+    }
+    CHECK(!call_engine_snapshot(rig.engine).using_relay);
+    peer_stop(&rig);
+    plat_socket_close(relay.fd);
+}
+
 static void peer_send_frame(PeerRig *rig, CallVideoEnc *enc, uint32_t frame_id, uint8_t flags) {
     static uint8_t i420[CALL_VIDEO_ENC_W * CALL_VIDEO_ENC_H * 3u / 2u];
     static uint8_t vp8[CALL_VIDEO_MAX_FRAME_BYTES];
@@ -238,6 +294,7 @@ int main(void) {
     (void)SDL_Init(SDL_INIT_AUDIO);
     RUN_TEST(test_state_privacy_and_hotplug);
     RUN_TEST(test_annotations_cross_the_call);
+    RUN_TEST(test_direct_call_over_ipv6);
     RUN_TEST(test_screen_is_told_from_camera);
     SDL_Quit();
     return test_finish("call_engine");

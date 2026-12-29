@@ -170,13 +170,14 @@ Extracted code comments for `tests/integration/`, anchored by file and nearby sy
 - `size_t other_len = 0;` — A new picture: new digests, and the old renditions are gone.
 - `uint8_t junk[3000];` — Something that is not a picture is refused and changes nothing.
 - `NetCommand start = {0};` — Alice calls with Relay-Only privacy enabled.
-- `CHECK(cs[1].call_relay_only && cs[1].call_peer_ip_be == 0 && cs[1].call_peer_udp_port == 0);` — Privacy invariant: peer IP & port MUST be zeroed in Relay-Only mode.
+- `CHECK(cs[1].call_relay_only && !client_has_peer_ip(&cs[1]) && cs[1].call_peer_udp_port == 0);` — Privacy invariant: peer IP & port MUST be zeroed in Relay-Only mode.
 - `NetCommand acc = {0};` — Bob accepts.
-- `CHECK(cs[0].call_relay_only && cs[0].call_peer_ip_be == 0 && cs[0].call_peer_udp_port == 0);` — Caller wanted relay-only, so effective mode MUST stay relay-only with 0 peer IP.
+- `CHECK(cs[0].call_relay_only && !client_has_peer_ip(&cs[0]) && cs[0].call_peer_udp_port == 0);` — Caller wanted relay-only, so effective mode MUST stay relay-only with 0 peer IP.
 - `CHECK(media_crypto_derive(mc_alice, cs[0].call_id, cs[0].call_peer_pubkey) == ERR_OK);` — Both derive MediaCrypto keys and exchange an encrypted UDP packet through the hub relay!
 - `uint8_t hello[CALL_UDP_RELAY_HDR_BYTES] = {CALL_UDP_RELAY_MAGIC};` — Both legs send relay registration keepalive.
 - `const uint8_t msg[] = "encrypted voice frame via hub relay";` — Alice seals an encrypted media frame and sends via relay -> Bob receives & decrypts.
 - `NetCommand mst = {0};` — Mute state update + hangup.
+- `static void test_direct_call_addresses(void) {` — The default dual-stack listener, one caller on IPv6 and one on IPv4: each must be told the address the other connects from.
 - `CHECK(cs[1].acks_seen == 0);` — Peer receives the broadcast message without a private ACK.
 
 ## `test_part10.c`

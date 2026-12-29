@@ -12,7 +12,7 @@
 #include "core/ringbuf.h"
 #include "core/str.h"
 
-#define PROTO_VERSION              20u
+#define PROTO_VERSION              21u
 #define PROTO_MAX_COMMAND_USAGE_BYTES 80u
 #define PROTO_MAX_COMMAND_ARGS_BYTES  1024u
 #define PROTO_BOT_SIGNATURE_BYTES     32u
@@ -34,6 +34,7 @@
 #define PROTO_HUDDLE_SEALED_KEY_BYTES 92u
 #define PROTO_BACKFILL_MAX_MESSAGES 200u
 #define PROTO_RELAY_TOKEN_BYTES    16u
+#define PROTO_IP_BYTES             16u
 #define PROTO_FRAME_HEADER_BYTES   24u
 #define PROTO_MAX_E2EE_BYTES       16384u
 #define PROTO_MAX_SENDER_KEY_BYTES 512u
@@ -747,7 +748,7 @@ typedef struct {
             bool want_video;
             bool relay_only;
             uint8_t media_pubkey[PROTO_KEY_BYTES];
-            uint32_t peer_ip_be;
+            uint8_t peer_ip[PROTO_IP_BYTES];
             uint16_t peer_udp_port;
             uint16_t relay_udp_port;
             uint8_t relay_token[PROTO_RELAY_TOKEN_BYTES];
@@ -758,7 +759,7 @@ typedef struct {
             bool want_video;
             bool relay_only;
             uint8_t media_pubkey[PROTO_KEY_BYTES];
-            uint32_t peer_ip_be;
+            uint8_t peer_ip[PROTO_IP_BYTES];
             uint16_t peer_udp_port;
             uint16_t relay_udp_port;
             uint8_t relay_token[PROTO_RELAY_TOKEN_BYTES];

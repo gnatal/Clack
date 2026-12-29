@@ -59,13 +59,14 @@ static void runner_remove_blob_dir(HubRunner *r) {
     }
 }
 
-static bool runner_start(HubRunner *r, uint32_t burst, uint32_t per_second) {
+static bool runner_start_on(HubRunner *r, const char *bind_host, uint32_t burst, uint32_t per_second) {
     if (!runner_make_blob_dir(r)) {
         return false;
     }
     HubConfig config = {0};
     config.port = 0;
-    config.is_loopback_only = true;
+    config.is_loopback_only = bind_host == NULL;
+    config.bind_host = bind_host;
     config.db_path = (r->db_path != NULL) ? r->db_path : ":memory:";
     config.blob_dir = r->blob_dir;
     config.live.user_rate.burst = burst;
@@ -79,6 +80,10 @@ static bool runner_start(HubRunner *r, uint32_t burst, uint32_t per_second) {
     }
     r->port = hub_port(r->hub);
     return pthread_create(&r->thread, NULL, hub_thread_main, r->hub) == 0;
+}
+
+static bool runner_start(HubRunner *r, uint32_t burst, uint32_t per_second) {
+    return runner_start_on(r, NULL, burst, per_second);
 }
 
 static void runner_stop(HubRunner *r) {
@@ -154,7 +159,7 @@ typedef struct {
     uint32_t call_states;
     uint64_t call_id;
     bool call_relay_only;
-    uint32_t call_peer_ip_be;
+    uint8_t call_peer_ip[PROTO_IP_BYTES];
     uint16_t call_peer_udp_port;
     uint16_t call_relay_udp_port;
     uint8_t call_peer_pubkey[PROTO_KEY_BYTES];
@@ -327,7 +332,7 @@ static void client_on_event(Client *c, NetEvent *evt) {
         c->call_rings++;
         c->call_id = evt->data.call_ring.call_id;
         c->call_relay_only = evt->data.call_ring.relay_only;
-        c->call_peer_ip_be = evt->data.call_ring.peer_ip_be;
+        memcpy(c->call_peer_ip, evt->data.call_ring.peer_ip, PROTO_IP_BYTES);
         c->call_peer_udp_port = evt->data.call_ring.peer_udp_port;
         c->call_relay_udp_port = evt->data.call_ring.relay_udp_port;
         memcpy(c->call_peer_pubkey, evt->data.call_ring.media_pubkey, PROTO_KEY_BYTES);
@@ -337,7 +342,7 @@ static void client_on_event(Client *c, NetEvent *evt) {
         c->call_answered++;
         c->call_id = evt->data.call_answered.call_id;
         c->call_relay_only = evt->data.call_answered.relay_only;
-        c->call_peer_ip_be = evt->data.call_answered.peer_ip_be;
+        memcpy(c->call_peer_ip, evt->data.call_answered.peer_ip, PROTO_IP_BYTES);
         c->call_peer_udp_port = evt->data.call_answered.peer_udp_port;
         c->call_relay_udp_port = evt->data.call_answered.relay_udp_port;
         memcpy(c->call_peer_pubkey, evt->data.call_answered.media_pubkey, PROTO_KEY_BYTES);
@@ -463,7 +468,7 @@ static void client_pump(Client *c) {
     }
 }
 
-static void client_connect(Client *c, uint16_t port) {
+static void client_connect_to(Client *c, const char *host, uint16_t port) {
     NetCredentials creds = {0};
     snprintf(creds.user_name, sizeof(creds.user_name), "%s", c->name);
     if (c->has_reset_code) {
@@ -485,9 +490,13 @@ static void client_connect(Client *c, uint16_t port) {
     net_credentials_wipe(&creds);
     NetCommand cmd = {0};
     cmd.type = NET_CMD_CONNECT;
-    snprintf(cmd.data.connect.host, sizeof(cmd.data.connect.host), "127.0.0.1");
+    snprintf(cmd.data.connect.host, sizeof(cmd.data.connect.host), "%s", host);
     cmd.data.connect.port = port;
     client_command(c, &cmd);
+}
+
+static void client_connect(Client *c, uint16_t port) {
+    client_connect_to(c, "127.0.0.1", port);
 }
 
 static void client_init(Client *c, const char *name) {
@@ -1938,6 +1947,11 @@ static void test_avatar_cache_invalidation(void) {
     runner_stop(&hub);
 }
 
+static bool client_has_peer_ip(const Client *c) {
+    static const uint8_t NO_IP[PROTO_IP_BYTES] = {0};
+    return memcmp(c->call_peer_ip, NO_IP, sizeof(NO_IP)) != 0;
+}
+
 static bool cond_both_ringing(Client *cs, size_t n, const void *arg) {
     (void)n;
     (void)arg;
@@ -2036,7 +2050,7 @@ static void test_call_signaling_and_encrypted_relay(void) {
     client_command(&cs[0], &start);
     CHECK(wait_for(cs, 2, cond_both_ringing, NULL));
     CHECK(cs[1].call_id == cs[0].call_id && cs[1].call_id != 0);
-    CHECK(cs[1].call_relay_only && cs[1].call_peer_ip_be == 0 && cs[1].call_peer_udp_port == 0);
+    CHECK(cs[1].call_relay_only && !client_has_peer_ip(&cs[1]) && cs[1].call_peer_udp_port == 0);
     CHECK(cs[1].call_relay_udp_port == relay_port);
 
     NetCommand acc = {0};
@@ -2047,7 +2061,7 @@ static void test_call_signaling_and_encrypted_relay(void) {
     media_crypto_public_key(mc_bob, acc.data.call_accept.media_pubkey);
     client_command(&cs[1], &acc);
     CHECK(wait_for(cs, 2, cond_both_answered, NULL));
-    CHECK(cs[0].call_relay_only && cs[0].call_peer_ip_be == 0 && cs[0].call_peer_udp_port == 0);
+    CHECK(cs[0].call_relay_only && !client_has_peer_ip(&cs[0]) && cs[0].call_peer_udp_port == 0);
 
     CHECK(media_crypto_derive(mc_alice, cs[0].call_id, cs[0].call_peer_pubkey) == ERR_OK);
     CHECK(media_crypto_derive(mc_bob, cs[1].call_id, cs[1].call_peer_pubkey) == ERR_OK);
@@ -2085,6 +2099,51 @@ static void test_call_signaling_and_encrypted_relay(void) {
     plat_socket_close(v4_b.socket.fd);
     media_crypto_destroy(&mc_alice);
     media_crypto_destroy(&mc_bob);
+    client_stop(&cs[0]);
+    client_stop(&cs[1]);
+    runner_stop(&hub);
+}
+
+static void test_direct_call_addresses(void) {
+    PlatUdpSocket probe = {.fd = -1};
+    bool has_ipv6 = plat_udp_open(PLAT_UDP_LOOPBACK_V6, 0, &probe) == ERR_OK;
+    plat_socket_close(probe.fd);
+    HubRunner hub = {0};
+    CHECK(runner_start_on(&hub, has_ipv6 ? "::" : "0.0.0.0", 100, 100));
+    Client cs[2];
+    client_init(&cs[0], "alice");
+    client_init(&cs[1], "bob");
+    client_connect_to(&cs[0], has_ipv6 ? "::1" : "127.0.0.1", hub.port);
+    client_connect_to(&cs[1], "127.0.0.1", hub.port);
+    size_t one = 1;
+    CHECK(wait_for(cs, 2, cond_all_synced, &one));
+
+    uint8_t ipv4_loopback[PROTO_IP_BYTES] = {0};
+    plat_udp_ip_from_ipv4(INADDR_LOOPBACK, ipv4_loopback);
+    uint8_t alice_ip[PROTO_IP_BYTES] = {0};
+    if (has_ipv6) {
+        alice_ip[PROTO_IP_BYTES - 1u] = 1u;
+    } else {
+        memcpy(alice_ip, ipv4_loopback, sizeof(alice_ip));
+    }
+
+    NetCommand start = {.type = NET_CMD_CALL_START};
+    start.data.call_start.channel_id = client_channel_named(&cs[0], "general")->id;
+    start.data.call_start.udp_port = 40001;
+    client_command(&cs[0], &start);
+    CHECK(wait_for(cs, 2, cond_both_ringing, NULL));
+    CHECK(!cs[1].call_relay_only && cs[1].call_peer_udp_port == 40001);
+    CHECK(memcmp(cs[1].call_peer_ip, alice_ip, sizeof(alice_ip)) == 0);
+
+    NetCommand accept = {.type = NET_CMD_CALL_ACCEPT};
+    accept.data.call_accept.call_id = cs[1].call_id;
+    accept.data.call_accept.udp_port = 40002;
+    client_command(&cs[1], &accept);
+    CHECK(wait_for(cs, 2, cond_both_answered, NULL));
+    CHECK(cs[0].call_peer_udp_port == 40002 && cs[1].call_peer_udp_port == 40001);
+    CHECK(memcmp(cs[0].call_peer_ip, ipv4_loopback, sizeof(ipv4_loopback)) == 0);
+    CHECK(memcmp(cs[1].call_peer_ip, alice_ip, sizeof(alice_ip)) == 0);
+
     client_stop(&cs[0]);
     client_stop(&cs[1]);
     runner_stop(&hub);
@@ -2150,6 +2209,7 @@ int main(void) {
     RUN_TEST(test_profiles_reach_everyone);
     RUN_TEST(test_avatar_cache_invalidation);
     RUN_TEST(test_call_signaling_and_encrypted_relay);
+    RUN_TEST(test_direct_call_addresses);
     RUN_TEST(test_offline_client_backfills_without_duplicates);
     RUN_TEST(test_fifty_clients_five_channels);
     return test_finish("hub");

@@ -718,10 +718,12 @@ static void test_call_packets_roundtrip_and_rejects(void) {
     ring.data.call_ring.want_video = true;
     ring.data.call_ring.relay_only = true;
     memset(ring.data.call_ring.media_pubkey, 0x11, PROTO_KEY_BYTES);
+    memset(ring.data.call_ring.peer_ip, 0x44, PROTO_IP_BYTES);
     ring.data.call_ring.relay_udp_port = 7200;
     memset(ring.data.call_ring.relay_token, 0x22, PROTO_RELAY_TOKEN_BYTES);
     CHECK(roundtrip(&ring, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
     CHECK(out.data.call_ring.call_id == 77 && out.data.call_ring.relay_udp_port == 7200 &&
+          out.data.call_ring.peer_ip[0] == 0x44 && out.data.call_ring.peer_ip[15] == 0x44 &&
           out.data.call_ring.relay_token[15] == 0x22);
 
     Packet ans = {0};
@@ -729,11 +731,12 @@ static void test_call_packets_roundtrip_and_rejects(void) {
     ans.data.call_answered.call_id = 77;
     ans.data.call_answered.callee_id = 4;
     ans.data.call_answered.relay_only = false;
-    ans.data.call_answered.peer_ip_be = 0x7F000001u;
+    memset(ans.data.call_answered.peer_ip, 0x33, PROTO_IP_BYTES);
     ans.data.call_answered.peer_udp_port = 40000;
     ans.data.call_answered.relay_udp_port = 7200;
     CHECK(roundtrip(&ans, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
-    CHECK(out.data.call_answered.callee_id == 4 && out.data.call_answered.peer_udp_port == 40000);
+    CHECK(out.data.call_answered.callee_id == 4 && out.data.call_answered.peer_udp_port == 40000 &&
+          memcmp(out.data.call_answered.peer_ip, ans.data.call_answered.peer_ip, PROTO_IP_BYTES) == 0);
 
     Packet ended = {0};
     ended.type = PACKET_CALL_ENDED;

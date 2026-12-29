@@ -48,7 +48,7 @@ Caller (Alice)                      Hub (TCP + UDP Relay)                Callee 
 ```
 
 `*` **IP Privacy ("Relay Only" mode):** If *either* Alice or Bob enables
-**Relay-Only Privacy Mode**, the hub zeros out `peer_ip_be` and `peer_udp_port`
+**Relay-Only Privacy Mode**, the hub zeros out `peer_ip` and `peer_udp_port`
 in both `CALL_RING` and `CALL_ANSWERED`, and neither client ever advertises or
 transmits to a direct peer address.
 
@@ -69,8 +69,13 @@ port) polled directly in the hub's single `poll()` loop (`server/hub/hub_loop.c`
      encrypted `MediaCrypto` datagrams (`0xC6...`) directly to the peer's UDP
      endpoint while also sending 17-byte relay registration keepalives every
      2 seconds to the hub.
-   * If no authenticated direct P2P datagram arrives within **1,500 ms** (for
-     example behind symmetric NAT or restrictive firewalls), the engine
+   * The peer's address is the one its chat connection comes from, IPv4 or IPv6,
+     with the UDP port the peer reported (`peer_ip`, [protocol v21](protocol_v21.md)).
+     If this computer has no route to it (an IPv6 peer on an IPv4-only network),
+     the call uses the relay from the start.
+   * If no authenticated direct P2P datagram arrives for **1,500 ms**, at the start
+     (for example behind symmetric NAT or restrictive firewalls) or later in the
+     call (for example after a network change), the engine
      automatically fails over to the hub's UDP relay (`using_relay = true`).
    * If a direct authenticated packet arrives later (NAT hole-punch succeeds),
      the engine seamlessly upgrades back to direct P2P unless Relay-Only mode

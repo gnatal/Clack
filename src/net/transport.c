@@ -673,7 +673,7 @@ static void on_call_packet(const Packet *p, NetEvent *evt) {
         evt->data.call_ring.want_video = p->data.call_ring.want_video;
         evt->data.call_ring.relay_only = p->data.call_ring.relay_only;
         memcpy(evt->data.call_ring.media_pubkey, p->data.call_ring.media_pubkey, PROTO_KEY_BYTES);
-        evt->data.call_ring.peer_ip_be = p->data.call_ring.peer_ip_be;
+        memcpy(evt->data.call_ring.peer_ip, p->data.call_ring.peer_ip, PROTO_IP_BYTES);
         evt->data.call_ring.peer_udp_port = p->data.call_ring.peer_udp_port;
         evt->data.call_ring.relay_udp_port = p->data.call_ring.relay_udp_port;
         memcpy(evt->data.call_ring.relay_token, p->data.call_ring.relay_token, PROTO_RELAY_TOKEN_BYTES);
@@ -685,7 +685,7 @@ static void on_call_packet(const Packet *p, NetEvent *evt) {
         evt->data.call_answered.want_video = p->data.call_answered.want_video;
         evt->data.call_answered.relay_only = p->data.call_answered.relay_only;
         memcpy(evt->data.call_answered.media_pubkey, p->data.call_answered.media_pubkey, PROTO_KEY_BYTES);
-        evt->data.call_answered.peer_ip_be = p->data.call_answered.peer_ip_be;
+        memcpy(evt->data.call_answered.peer_ip, p->data.call_answered.peer_ip, PROTO_IP_BYTES);
         evt->data.call_answered.peer_udp_port = p->data.call_answered.peer_udp_port;
         evt->data.call_answered.relay_udp_port = p->data.call_answered.relay_udp_port;
         memcpy(evt->data.call_answered.relay_token, p->data.call_answered.relay_token, PROTO_RELAY_TOKEN_BYTES);

@@ -181,7 +181,7 @@ The monitoring endpoints accept only `GET` with a small request (anything else g
 
 - **IPv6:** the default bind `::` is dual-stack (IPv4-mapped addresses are accepted). It falls back to `0.0.0.0` on hosts without IPv6. Clients write IPv6 literals in brackets: `[2001:db8::5]:7200`.
 - **Ports:** 7200/tcp for chat and data, and 7200/udp for the call relay (it uses the TCP port number when free, otherwise an OS-chosen port that clients learn in-band).
-- **Calls over IPv6:** the relay answers on IPv4 and IPv6, so calls work on an IPv6-only host, and a caller on one can talk to a callee on the other. Direct (peer-to-peer) media is IPv4-only: a call that cannot use it goes through the relay.
+- **Calls over IPv6:** the relay answers on IPv4 and IPv6, so calls work on an IPv6-only host, and a caller on one can talk to a callee on the other. Direct (peer-to-peer) media works over both too, using the address each caller connects to the server from. A call that cannot be direct goes through the relay.
 
 ### Incoming webhooks
 

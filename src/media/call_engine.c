@@ -197,6 +197,17 @@ static bool call_resolve_relay(const CallEngine *e, const char *host, uint16_t p
     return plat_udp_resolve(host, port, &resolved) && plat_udp_addr_for_socket(&resolved, &e->udp, out);
 }
 
+static bool call_find_direct(const CallEngine *e, const CallActiveParams *params, PlatUdpAddr *out) {
+    PlatUdpAddr peer = {0};
+    return plat_udp_addr_from_ip(params->peer_ip, params->peer_udp_port, &peer) && plat_udp_has_route(&peer) &&
+           plat_udp_addr_for_socket(&peer, &e->udp, out);
+}
+
+static bool call_direct_is_silent(const CallEngine *e, int64_t now_ms) {
+    int64_t last_heard_ms = (e->last_direct_rx_ms != 0) ? e->last_direct_rx_ms : e->start_ms;
+    return now_ms - last_heard_ms >= CALL_P2P_FALLBACK_MS;
+}
+
 static void call_send_relay_keepalive(CallEngine *e) {
     if (e->udp.fd < 0 || !e->has_relay_addr) {
         return;
@@ -931,8 +942,7 @@ static void *call_thread_main(void *arg) {
         }
         call_flush_annotations(e, now);
 
-        if (!e->relay_only && !e->using_relay && e->has_relay_addr &&
-            e->last_direct_rx_ms == 0 && (now - e->start_ms) >= CALL_P2P_FALLBACK_MS) {
+        if (!e->relay_only && !e->using_relay && e->has_relay_addr && call_direct_is_silent(e, now)) {
             pthread_mutex_lock(&e->lock);
             e->using_relay = true;
             pthread_mutex_unlock(&e->lock);
@@ -1164,9 +1174,7 @@ ErrCode call_engine_start_active(CallEngine *e, const CallActiveParams *params) 
     e->cam_desired = params->want_video;
     memcpy(e->relay_token, params->relay_token, PROTO_RELAY_TOKEN_BYTES);
     e->has_relay_addr = call_resolve_relay(e, params->hub_host, params->relay_udp_port, &e->relay_addr);
-    PlatUdpAddr direct = plat_udp_addr_from_ipv4(params->peer_ip_be, params->peer_udp_port);
-    e->has_direct_peer = !params->relay_only && params->peer_ip_be != 0 && params->peer_udp_port != 0 &&
-                         plat_udp_addr_for_socket(&direct, &e->udp, &e->direct_addr);
+    e->has_direct_peer = !params->relay_only && call_find_direct(e, params, &e->direct_addr);
     e->using_relay = params->relay_only || !e->has_direct_peer;
     media_crypto_safety_code(e->crypto, e->safety_code);
     e->audio_seq = 0;

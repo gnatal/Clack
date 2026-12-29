@@ -117,7 +117,9 @@ Extracted code comments for `src/media/`, anchored by file and nearby symbol.
 - `static bool call_camera_is_approved(SDL_Camera *camera) {` — SDL 3.4 turned the permission result into an enum; 3.2 (Debian trixie) returns 1 for approved.
 - `return;` — ~10 fps screen share.
 - `e->last_direct_rx_ms = now_ms;` — Direct P2P packet authenticated! Keep using direct path (even if NAT remapped).
-- `if (!e->relay_only && !e->using_relay && e->has_relay_addr &&` — Fallback to hub UDP relay if direct P2P hole-punching hasn't answered.
+- `if (!e->relay_only && !e->using_relay && e->has_relay_addr && call_direct_is_silent(e, now)) {` — Fallback to hub UDP relay if direct P2P hole-punching hasn't answered.
+- `static bool call_direct_is_silent(const CallEngine *e, int64_t now_ms) {` — Also true when a direct path stops mid-call. Both sides send a ping every second, so silence means the path is gone. If only one direction works, the side that hears nothing moves to the relay, and its peer follows once the direct packets stop.
+- `static bool call_find_direct(const CallEngine *e, const CallActiveParams *params, PlatUdpAddr *out) {` — The route check avoids 1.5 s of silence when the peer is on an IP version this computer cannot reach. It runs on the unmapped address, because a new IPv6 socket may refuse mapped ones (Windows).
 - `for (int ticks = 0; ticks < 3 && (now - e->last_audio_tick_ms) >= (int64_t)CALL_AUDIO_FRAME_MS;` — Catch up audio ticks in 20 ms steps (cap at 3 ticks to prevent burst spirals).
 - `ErrCode call_engine_create(CallWakeFn wake_fn, void *wake_userdata, CallEngine **out_engine) {` — Public API (UI thread)
 - `call_close_camera_locked(e);` — Strict hardware lifetime invariant: mic, speaker, camera ALWAYS closed on stop.
@@ -146,7 +148,7 @@ Extracted code comments for `src/media/`, anchored by file and nearby symbol.
 - `typedef struct {` — Read-only telemetry snapshot copied safely to the UI thread.
 - `bool is_mic_hw_open;` — Direct truth of whether OS capture handles are currently open.
 - `typedef struct {` — Parameters passed when transitioning to CALL_STATE_ACTIVE.
-- `uint32_t peer_ip_be;` — 0 if relay_only.
+- `uint8_t peer_ip[PROTO_IP_BYTES];` — All zeros if relay_only.
 - `uint16_t peer_udp_port;` — 0 if relay_only.
 - `const char *hub_host;` — Hub hostname/IP for UDP relay.
 - `ErrCode call_engine_prepare_outgoing(CallEngine *engine, bool relay_only,` — Step 1 for caller: binds local UDP socket, generates ephemeral X25519 keypair, enters CALL_STATE_OUTGOING, and returns the public key + local UDP port to send in PACKET_CALL_START. (If relay_only is true, out_udp_port is set to 0.)

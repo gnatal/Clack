@@ -20,8 +20,9 @@ Call and huddle signaling and the UDP relay.
 
 ## `hub_call.c`
 - **File overview:** 1:1 voice and video call signaling (Part 6): start, accept, hang up, media state, ring deadlines and cleanup when a connection closes.
-- **File overview:** Security invariants: Membership in the call's channel is verified server-side on every action. Privacy ("Relay Only"): if EITHER participant sets relay_only, the hub zeros out peer_ip_be and peer_udp_port so neither peer learns the other's IP address. Zero-knowledge relay: the UDP relay swaps an opaque 16-byte relay token and forwards the end-to-end encrypted MediaCrypto datagram verbatim. The hub never has call keys and cannot inspect or forge audio/video frames.
+- **File overview:** Security invariants: Membership in the call's channel is verified server-side on every action. Privacy ("Relay Only"): if EITHER participant sets relay_only, the hub zeros out peer_ip and peer_udp_port so neither peer learns the other's IP address. Zero-knowledge relay: the UDP relay swaps an opaque 16-byte relay token and forwards the end-to-end encrypted MediaCrypto datagram verbatim. The hub never has call keys and cannot inspect or forge audio/video frames.
 - `for (uint32_t i = 0; i < hub->conn_count; i++) {` — Named channel ring: dismiss ring banners on all other members.
+- `static void hub_call_direct_ip(const HubConn *conn, uint32_t local_ip_be, uint8_t out_ip[PROTO_IP_BYTES]) {` — The desktop client sends 0 for its own address, so this is the address its chat connection comes from. All zeros when there is none to share; the peer then uses the relay.
 - `static ProtoError hub_call_find_targets(const Hub *hub, int32_t ch, int32_t caller_idx,` — Signaling handlers
 - `return PROTO_ERR_FORBIDDEN;` — Cannot call notes-to-self.
 - `bool any_online = false;` — Named channel: check at least one online, non-busy peer exists.
