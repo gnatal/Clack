@@ -295,13 +295,16 @@ if(NOT CLACK_SERVER_ONLY)
     if(UNIX AND NOT APPLE)
         set(CLACK_IDLE_WAYLAND_SRC src/platform/plat_idle_wayland.c)
     endif()
+    if(WIN32)
+        set(CLACK_TOAST_WIN_SRC src/platform/plat_toast_win.c)
+    endif()
     add_library(clack_platform_desktop STATIC src/platform/plat_idle.c src/platform/plat_url_scheme.c
-        ${CLACK_IDLE_WAYLAND_SRC} ${CLACK_A11Y_SRC})
+        src/platform/plat_toast_xml.c ${CLACK_TOAST_WIN_SRC} ${CLACK_IDLE_WAYLAND_SRC} ${CLACK_A11Y_SRC})
     target_link_libraries(clack_platform_desktop PUBLIC clack_core clack_platform)
     if(APPLE)
         target_link_libraries(clack_platform_desktop PRIVATE "-framework ApplicationServices" "-framework AppKit")
     elseif(WIN32)
-        target_link_libraries(clack_platform_desktop PRIVATE user32 advapi32 ole32 oleaut32)
+        target_link_libraries(clack_platform_desktop PRIVATE user32 advapi32 ole32 oleaut32 runtimeobject)
     else()
         target_link_libraries(clack_platform_desktop PRIVATE ${CMAKE_DL_LIBS})
         if(GIO_FOUND)
@@ -764,8 +767,7 @@ target_link_libraries(clack PRIVATE
     SDL3::SDL3 SDL3_ttf::SDL3_ttf
 )
 if(WIN32)
-    # Part 17 / Part 20: notification banners (Shell_NotifyIconW), taskbar
-    # badge (ITaskbarList3), clack:// registration.
+    # Part 17 / Part 20: taskbar badge (ITaskbarList3), clack:// registration.
     target_link_libraries(clack PRIVATE shell32 advapi32 ole32 gdi32 user32)
     # The .exe icon: the installers' shortcuts and the clack:// key point at it.
     enable_language(RC)
@@ -883,7 +885,11 @@ target_compile_definitions(test_platform_paths PRIVATE CLACK_TEST_TMP_DIR="${CMA
 clack_test(test_platform_net   tests/unit/test_platform_net.c   clack_platform)
 clack_test(test_platform_udp   tests/unit/test_platform_udp.c   clack_platform)
 clack_poller_tests()
-clack_test(test_os_notify      tests/unit/test_os_notify.c      clack_ui_logic clack_platform)
+clack_test(test_os_notify      tests/unit/test_os_notify.c      clack_ui_logic clack_platform clack_platform_desktop)
+if(WIN32)
+    clack_test(test_toast_win  tests/integration/test_toast_win.c clack_core clack_platform_desktop)
+    target_link_libraries(test_toast_win PRIVATE user32 advapi32 ole32 runtimeobject)
+endif()
 clack_test(test_totp           tests/unit/test_totp.c           clack_crypto clack_core)
 clack_test(test_device_sync    tests/unit/test_device_sync.c    clack_crypto PkgConfig::SODIUM)
 # Hub tests need clack_hub, which client-only builds leave out.

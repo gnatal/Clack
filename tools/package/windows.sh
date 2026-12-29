@@ -62,6 +62,8 @@ for exe in "${app}"/*.exe "${app}"/av*.dll "${app}"/sw*.dll; do
         [ -e "${app}/$(basename "${dll}")" ] || cp "${dll}" "${app}/"
     done
 done
+# The icon of Windows notifications (src/platform/plat_toast_win.c).
+cp "${root}/deploy/icons/clack-256.png" "${app}/clack.png"
 # Part 22: UI translations (SDL_GetBasePath() is the exe's folder).
 cp -R "${root}/locales" "${app}/locales"
 for bin in "${app}"/*.exe "${app}"/*.dll; do

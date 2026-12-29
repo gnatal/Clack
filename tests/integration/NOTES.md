@@ -558,3 +558,9 @@ Extracted code comments for `tests/integration/`, anchored by file and nearby sy
 - **File overview:** Wayland idle time against a real headless Sway, with `wtype` as the keyboard. Exits with 77 (skipped) outside Sway; run it with `tools/ci/idle_wayland.sh`.
 - `static void test_stop_right_after_start(void) {` — Stops the thread at whatever point of connecting it has reached.
 - `static void test_compositor_exit(void) {` — Last on purpose: it ends the session. The idle time must become unknown, not freeze.
+
+## `test_toast_win.c`
+- **File overview:** Windows toasts. It includes `plat_toast_win.c` to reach the static click handler, because no API can click a toast.
+- `CHECK(log.count == 0);` — The click must wait for the main thread to dispatch messages.
+- `CHECK(handler->lpVtbl->Invoke(handler, NULL, NULL) == S_OK);` — A click that arrives after shutdown.
+- `fprintf(stderr, "  SKIP: this Windows session has no notification service\n");` — Wine and some CI sessions.

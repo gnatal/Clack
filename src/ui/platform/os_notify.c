@@ -10,18 +10,17 @@
 #include <objc/runtime.h>
 #elif defined(_WIN32)
 #include <windows.h>
-#include <shellapi.h>
 #include <shobjidl.h>
 #endif
 
+#include "core/log.h"
 #include "platform/plat_idle.h"
 #include "platform/plat_proc.h"
+#include "platform/plat_toast.h"
 #include "ui/model/personal/notify_rules.h"
 
 #define OS_NOTIFY_MAX_CHILDREN   4
 #define OS_NOTIFY_MIN_GAP_MS     1000u
-#define OS_NOTIFY_WIN_ICON_MS    10000u
-#define OS_NOTIFY_WIN_ICON_ID    0xC1ACu
 #define OS_NOTIFY_SOUND_RATE     48000
 #define OS_NOTIFY_SOUND_SAMPLES  (OS_NOTIFY_SOUND_RATE / 4)
 
@@ -32,7 +31,6 @@ struct OsNotify {
     SDL_AudioStream *sound;
     bool has_audio;
     OsNotifyAction pending_action;
-    OsNotifyTarget last_target;
     OsNotifyTarget clicked_target;
     bool has_clicked_target;
     OsNotifyWakeFn wake_fn;
@@ -40,10 +38,8 @@ struct OsNotify {
     uint64_t last_banner_ms;
     uint32_t badge;
     PlatChild children[OS_NOTIFY_MAX_CHILDREN];
-    bool has_win_icon;
 #if defined(_WIN32)
-    WNDPROC prev_wndproc;
-    HWND hooked_hwnd;
+    PlatToast *toast;
     HICON badge_icon;
 #endif
 };
@@ -67,50 +63,6 @@ static void os_notify_spawn(OsNotify *n, const char *const argv[]) {
 #endif
 
 #if defined(_WIN32)
-#define OS_NOTIFY_WIN_CALLBACK_MSG (WM_APP + 0x41u)
-
-static OsNotify *g_win_notify = NULL;
-
-static LRESULT CALLBACK os_notify_win_subclass_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
-    OsNotify *n = g_win_notify;
-    if (msg == OS_NOTIFY_WIN_CALLBACK_MSG && n != NULL &&
-        (lparam == NIN_BALLOONUSERCLICK || lparam == WM_LBUTTONUP)) {
-        if (n->last_target.channel_id != 0) {
-            os_notify_on_target_clicked(n, n->last_target);
-        } else {
-            n->pending_action = OS_NOTIFY_ACTION_SHOW;
-            if (n->wake_fn != NULL) {
-                n->wake_fn(n->wake_userdata);
-            }
-        }
-        return 0;
-    }
-    if (n != NULL && n->prev_wndproc != NULL) {
-        return CallWindowProcW(n->prev_wndproc, hwnd, msg, wparam, lparam);
-    }
-    return DefWindowProcW(hwnd, msg, wparam, lparam);
-}
-
-static void os_notify_win_install_hook(OsNotify *n, HWND hwnd) {
-    if (n->hooked_hwnd != NULL || hwnd == NULL) {
-        return;
-    }
-    g_win_notify = n;
-    n->prev_wndproc = (WNDPROC)SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)os_notify_win_subclass_proc);
-    n->hooked_hwnd = hwnd;
-}
-
-static void os_notify_win_remove_hook(OsNotify *n) {
-    if (n->hooked_hwnd != NULL && n->prev_wndproc != NULL) {
-        SetWindowLongPtrW(n->hooked_hwnd, GWLP_WNDPROC, (LONG_PTR)n->prev_wndproc);
-    }
-    if (g_win_notify == n) {
-        g_win_notify = NULL;
-    }
-    n->hooked_hwnd = NULL;
-    n->prev_wndproc = NULL;
-}
-
 static HICON os_notify_win_make_badge_icon(uint32_t count) {
     if (count == 0) {
         return NULL;
@@ -181,76 +133,26 @@ static void os_notify_win_taskbar_badge(OsNotify *n, uint32_t count) {
     tb->lpVtbl->Release(tb);
 }
 
-static void os_notify_widen(const char *utf8, wchar_t *out, int cap) {
-    wchar_t wide[NOTIFY_BANNER_BODY_BYTES];
-    int n = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, wide, (int)(sizeof(wide) / sizeof(wide[0])));
-    if (n <= 0) {
-        out[0] = L'\0';
-        return;
-    }
-    int len = (n - 1 < cap - 1) ? n - 1 : cap - 1;
-    if (len > 0 && wide[len - 1] >= 0xD800 && wide[len - 1] <= 0xDBFF) {
-        len--;
-    }
-    memcpy(out, wide, (size_t)len * sizeof(wchar_t));
-    out[len] = L'\0';
-}
-
-static bool os_notify_win_icon(OsNotify *n, DWORD message, NOTIFYICONDATAW *nid) {
-    SDL_PropertiesID props = (n->window != NULL) ? SDL_GetWindowProperties(n->window) : 0;
-    HWND hwnd = (HWND)SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
-    if (hwnd == NULL) {
-        return false;
-    }
-    nid->cbSize = sizeof(*nid);
-    nid->hWnd = hwnd;
-    nid->uID = OS_NOTIFY_WIN_ICON_ID;
-    return Shell_NotifyIconW(message, nid) != FALSE;
-}
-
-static void os_notify_win_banner(OsNotify *n, const char *title, const char *body) {
-    SDL_PropertiesID props = (n->window != NULL) ? SDL_GetWindowProperties(n->window) : 0;
-    HWND hwnd = (HWND)SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
-    os_notify_win_install_hook(n, hwnd);
-    NOTIFYICONDATAW nid;
-    memset(&nid, 0, sizeof(nid));
-    nid.uFlags = NIF_INFO | NIF_ICON | NIF_TIP | NIF_MESSAGE;
-    nid.uCallbackMessage = OS_NOTIFY_WIN_CALLBACK_MSG;
-    nid.hIcon = LoadIconW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1));
-    if (nid.hIcon == NULL) {
-        nid.hIcon = LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
-    }
-    wcscpy_s(nid.szTip, sizeof(nid.szTip) / sizeof(nid.szTip[0]), L"Clack");
-    os_notify_widen(title, nid.szInfoTitle, (int)(sizeof(nid.szInfoTitle) / sizeof(nid.szInfoTitle[0])));
-    os_notify_widen(body, nid.szInfo, (int)(sizeof(nid.szInfo) / sizeof(nid.szInfo[0])));
-    nid.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND;
-    if (n->has_win_icon) {
-        n->has_win_icon = os_notify_win_icon(n, NIM_MODIFY, &nid);
-    } else {
-        n->has_win_icon = os_notify_win_icon(n, NIM_ADD, &nid);
-    }
-}
-
-static void os_notify_win_remove_icon(OsNotify *n) {
-    if (!n->has_win_icon) {
-        return;
-    }
-    NOTIFYICONDATAW nid;
-    memset(&nid, 0, sizeof(nid));
-    (void)os_notify_win_icon(n, NIM_DELETE, &nid);
-    n->has_win_icon = false;
+static void os_notify_win_toast_clicked(void *userdata, PlatToastTarget target) {
+    OsNotifyTarget clicked = {.channel_id = target.channel_id, .message_id = target.message_id};
+    os_notify_on_target_clicked(userdata, clicked);
 }
 #endif
 
-static void os_notify_show_banner(OsNotify *n, const char *title, const char *body) {
+static void os_notify_show_banner(OsNotify *n, const char *title, const char *body, OsNotifyTarget target) {
 #if defined(__APPLE__)
+    (void)target;
     const char *argv[] = {"osascript", "-e", "on run argv", "-e",
                           "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run",
                           title, body, NULL};
     os_notify_spawn(n, argv);
 #elif defined(_WIN32)
-    os_notify_win_banner(n, title, body);
+    if (n->toast != NULL) {
+        PlatToastTarget toast_target = {.channel_id = target.channel_id, .message_id = target.message_id};
+        (void)plat_toast_show(n->toast, title, body, toast_target);
+    }
 #else
+    (void)target;
     const char *argv[] = {"notify-send", "--app-name=Clack", "--", title, body, NULL};
     os_notify_spawn(n, argv);
 #endif
@@ -260,7 +162,6 @@ void os_notify_banner_for(OsNotify *notify, StrSlice title, StrSlice body, OsNot
     if (notify == NULL) {
         return;
     }
-    notify->last_target = target;
     uint64_t now = SDL_GetTicks();
     if (notify->last_banner_ms != 0 && now - notify->last_banner_ms < OS_NOTIFY_MIN_GAP_MS) {
         return;
@@ -273,7 +174,7 @@ void os_notify_banner_for(OsNotify *notify, StrSlice title, StrSlice body, OsNot
     if (clean_title[0] == '\0') {
         snprintf(clean_title, sizeof(clean_title), "Clack");
     }
-    os_notify_show_banner(notify, clean_title, clean_body);
+    os_notify_show_banner(notify, clean_title, clean_body, target);
 }
 
 void os_notify_on_target_clicked(OsNotify *notify, OsNotifyTarget target) {
@@ -472,11 +373,6 @@ OsNotifyAction os_notify_poll(OsNotify *notify) {
         return OS_NOTIFY_ACTION_NONE;
     }
     os_notify_reap(notify);
-#if defined(_WIN32)
-    if (notify->has_win_icon && SDL_GetTicks() - notify->last_banner_ms >= OS_NOTIFY_WIN_ICON_MS) {
-        os_notify_win_remove_icon(notify);
-    }
-#endif
     OsNotifyAction action = notify->pending_action;
     notify->pending_action = OS_NOTIFY_ACTION_NONE;
     return action;
@@ -498,6 +394,11 @@ ErrCode os_notify_create(SDL_Window *window, OsNotifyWakeFn wake_fn, void *wake_
     n->wake_fn = wake_fn;
     n->wake_userdata = wake_userdata;
     os_notify_create_tray(n);
+#if defined(_WIN32)
+    if (plat_toast_create(os_notify_win_toast_clicked, n, &n->toast) != ERR_OK) {
+        LOG_WARN("message banners are off; the taskbar and the sound still work");
+    }
+#endif
     plat_idle_start();
     *out = n;
     return ERR_OK;
@@ -524,8 +425,7 @@ void os_notify_destroy(OsNotify **notify) {
         SDL_QuitSubSystem(SDL_INIT_AUDIO);
     }
 #if defined(_WIN32)
-    os_notify_win_remove_icon(n);
-    os_notify_win_remove_hook(n);
+    plat_toast_destroy(&n->toast);
     if (n->badge_icon != NULL) {
         DestroyIcon(n->badge_icon);
         n->badge_icon = NULL;

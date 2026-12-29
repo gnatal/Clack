@@ -1,6 +1,7 @@
 #include <string.h>
 
 #include "platform/plat_proc.h"
+#include "platform/plat_toast.h"
 #include "test_util.h"
 #include "ui/model/personal/notify_rules.h"
 
@@ -23,6 +24,37 @@ static void test_banner_text(void) {
     char tiny[1] = {'x'};
     CHECK(strcmp(clean("abc", tiny, sizeof(tiny)), "") == 0);
     notify_clean_banner_text(str_from_cstr("abc"), NULL, 0);
+}
+
+#define TOAST_HEAD "<toast><visual><binding template=\"ToastGeneric\"><text>"
+#define TOAST_TAIL "</text></binding></visual><audio silent=\"true\"/></toast>"
+
+static void test_toast_xml(void) {
+    char out[PLAT_TOAST_XML_BYTES];
+    CHECK(plat_toast_xml("#general: Ana", "caf\xC3\xA9 \"ok\"", out, sizeof(out)) == ERR_OK);
+    CHECK(strcmp(out, TOAST_HEAD "#general: Ana</text><text>caf\xC3\xA9 \"ok\"" TOAST_TAIL) == 0);
+    CHECK(plat_toast_xml("a&b", "</text><image src=\"http://x/\"/>", out, sizeof(out)) == ERR_OK);
+    CHECK(strcmp(out, TOAST_HEAD "a&amp;b</text><text>&lt;/text&gt;&lt;image src=\"http://x/\"/&gt;" TOAST_TAIL) == 0);
+    CHECK(plat_toast_xml("a\x01" "b\n", "c\xEF\xBF\xBE" "d\xEF\xBF\xBF" "e\xEF\xBF\xBD", out, sizeof(out)) == ERR_OK);
+    CHECK(strcmp(out, TOAST_HEAD "ab</text><text>cde\xEF\xBF\xBD" TOAST_TAIL) == 0);
+    CHECK(plat_toast_xml("ok", "bad\xFF", out, sizeof(out)) == ERR_INVALID_UTF8 && out[0] == '\0');
+    CHECK(plat_toast_xml(NULL, "b", out, sizeof(out)) == ERR_INVALID_ARG);
+    CHECK(plat_toast_xml("a", "b", out, 0) == ERR_INVALID_ARG);
+}
+
+static void test_toast_xml_bounds(void) {
+    char title[NOTIFY_BANNER_TITLE_BYTES];
+    char body[NOTIFY_BANNER_BODY_BYTES];
+    memset(title, '&', sizeof(title));
+    memset(body, '&', sizeof(body));
+    title[sizeof(title) - 1u] = '\0';
+    body[sizeof(body) - 1u] = '\0';
+    char out[PLAT_TOAST_XML_BYTES];
+    CHECK(plat_toast_xml(title, body, out, sizeof(out)) == ERR_OK);
+    size_t need = strlen(out) + 1u;
+    CHECK(plat_toast_xml(title, body, out, need) == ERR_OK);
+    CHECK(plat_toast_xml(title, body, out, need - 1u) == ERR_BUFFER_TOO_SMALL && out[0] == '\0');
+    CHECK(plat_toast_xml(title, body, out, 1u) == ERR_BUFFER_TOO_SMALL && out[0] == '\0');
 }
 
 static void test_helper_gets_argv_verbatim(void) {
@@ -48,6 +80,8 @@ static void test_helper_gets_argv_verbatim(void) {
 
 int main(void) {
     RUN_TEST(test_banner_text);
+    RUN_TEST(test_toast_xml);
+    RUN_TEST(test_toast_xml_bounds);
     RUN_TEST(test_helper_gets_argv_verbatim);
     return test_finish("os_notify");
 }

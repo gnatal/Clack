@@ -44,20 +44,14 @@ UI-side OS integration: notifications and accessibility.
 - `void a11y_focus_poll_screen_reader(A11yFocus *focus, AppState *state);` — A press VoiceOver made on one of our elements.
 
 ## `os_notify.c`
-- `#define OS_NOTIFY_WIN_ICON_MS    10000u` — Windows: the banner's notification-area icon is removed this long after the last banner (the toast stays in the Action Center).
 - `#define OS_NOTIFY_SOUND_SAMPLES  (OS_NOTIFY_SOUND_RATE / 4)` — 250 ms.
 - `PlatChild children[OS_NOTIFY_MAX_CHILDREN];` — macOS / Linux banner helpers.
-- `bool has_win_icon;` — Windows banner icon is shown.
 - `static void os_notify_reap(OsNotify *n) {` — Helper processes (macOS, Linux)
 - `static void os_notify_spawn(OsNotify *n, const char *const argv[]) {` — argv goes to the helper as-is through posix_spawnp: no shell ever parses it, so message text can never become a command.
 - `(void)plat_spawn(argv, &n->children[i]);` — Helper missing: no banner.
 - `}` — Helpers still running: drop this banner rather than pile up.
-- `#if defined(_WIN32)` — Windows banners: a notification-area balloon, shown by Windows 10/11 as a toast. Plain Win32 (Shell_NotifyIconW): no helper process, no COM.
+- `static void os_notify_win_toast_clicked(void *userdata, PlatToastTarget target) {` — Runs on the main thread, from the toast module's own window; the WinRT code is in `platform/plat_toast_win.c`.
 - `static HICON os_notify_win_make_badge_icon(uint32_t count) {` — Draws a 16x16 taskbar overlay badge icon with a red circle and unread dot/number.
-- `static void os_notify_widen(const char *utf8, wchar_t *out, int cap) {` — UTF-8 -> UTF-16 into a fixed field, cut to fit without splitting a surrogate pair. The input is already cleaned (valid UTF-8, no controls).
-- `len--;` — A lone high surrogate.
-- `nid.hIcon = LoadIconW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1));` — The executable's own icon (resource 1) when it has one.
-- `nid.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND;` — Clack plays its own chime.
 - `const char *argv[] = {"osascript", "-e", "on run argv", "-e",` — The script reads its text from argv: nothing typed by anyone is ever parsed as AppleScript.
 - `const char *argv[] = {"notify-send", "--app-name=Clack", "--", title, body, NULL};` — libnotify's helper; "--" ends its options, so text is never a flag.
 - `static void os_notify_fill_chime(float *samples, int count) {` — Sound
@@ -71,7 +65,7 @@ UI-side OS integration: notifications and accessibility.
 - `SDL_InsertTrayEntryAt(menu, -1, NULL, SDL_TRAYENTRY_BUTTON);` — Separator.
 
 ## `os_notify.h`
-- `typedef struct OsNotify OsNotify;` — Part 15: the operating system side of notifications. One per window (owned by workspaces.c, borrowed by every AppState): banners: macOS `osascript`, Linux `notify-send`, launched with posix_spawn and an argv array (never a shell, so message text can never become a command); Windows: a notification-area balloon that Windows 10/11 shows as a toast (Shell_NotifyIconW, Part 17); the Dock badge (macOS) and attention request (all: taskbar flash); a tray icon (SDL3) with Show, Do Not Disturb and Quit; a short synthesized alert sound (no audio files to ship or parse); how long the whole system has been idle, where the OS tells us. Everything is best effort: a missing helper or tray just does nothing.
+- `typedef struct OsNotify OsNotify;` — Part 15: the operating system side of notifications. One per window (owned by workspaces.c, borrowed by every AppState): banners: macOS `osascript`, Linux `notify-send`, launched with posix_spawn and an argv array (never a shell, so message text can never become a command); Windows: a native toast (platform/plat_toast.h); the Dock badge (macOS) and attention request (all: taskbar flash); a tray icon (SDL3) with Show, Do Not Disturb and Quit; a short synthesized alert sound (no audio files to ship or parse); how long the whole system has been idle, where the OS tells us. Everything is best effort: a missing helper or tray just does nothing.
 - `OS_NOTIFY_ACTION_SHOW,` — Tray: bring the window forward.
 - `OS_NOTIFY_ACTION_TOGGLE_DND,` — Tray: snooze notifications for an hour / resume.
 - `OS_NOTIFY_ACTION_OPEN_TARGET,` — Part 20: notification banner clicked -> jump to message.

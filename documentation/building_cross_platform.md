@@ -120,6 +120,7 @@ includes `<windows.h>`, `<winsock2.h>` or `<sys/socket.h>` directly.
 | `src/platform/plat_time.*` | `core` | `localtime_r`/`gmtime_r` vs `localtime_s`/`gmtime_s`, UTC offset. |
 | `src/platform/plat_idle.c`, `plat_idle_wayland.c` | `core` (client only) | Milliseconds since last input (see §6). |
 | `src/platform/plat_url_scheme.*` | `core` (client only) | `clack --register-url-handler`. |
+| `src/platform/plat_toast_xml.c`, `plat_toast_win.c` | `core` (client only) | Windows toasts. The XML builder is portable, so its tests run on every OS. |
 | `src/crypto/keychain_{macos,linux,win32}.c` | `core` | One is compiled, chosen by CMake. |
 
 `src/platform/` follows the same rule as `crypto/`, `db/`, `net/` and
@@ -155,7 +156,7 @@ round trip (macOS CI does, because its runners have no unlocked keychain).
 
 | Feature | Linux | Windows |
 | --- | --- | --- |
-| Banners | `notify-send` through `plat_spawn` (argv array, `--` before positional arguments) | `Shell_NotifyIconW` balloon on the Clack window, shown by Windows 10/11 as a toast |
+| Banners | `notify-send` through `plat_spawn` (argv array, `--` before positional arguments) | native toast (`src/platform/plat_toast_win.c`); see [`notifications.md`](notifications.md#7-os-integration-srcuiplatformos_notifyc) |
 | Tray | SDL3 tray (StatusNotifierItem; needs an SNI host) | SDL3 tray (notification area) |
 | Idle time for auto-Away | Wayland `ext-idle-notify-v1`, then `org.gnome.Mutter.IdleMonitor` and `org.freedesktop.ScreenSaver` over D-Bus (250 ms timeout, needs GIO at build time), then, in X11 sessions, XScreenSaver. The Wayland and X11 libraries are loaded with `dlopen` | `GetLastInputInfo` |
 | `clack://` links | `.desktop` file + `xdg-mime` | `HKCU\Software\Classes\clack` |

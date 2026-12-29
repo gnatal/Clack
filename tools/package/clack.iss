@@ -43,6 +43,8 @@ Root: HKCU; Subkey: "Software\Classes\clack"; ValueType: string; ValueName: ""; 
 Root: HKCU; Subkey: "Software\Classes\clack"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\clack\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\clack.exe"",0"
 Root: HKCU; Subkey: "Software\Classes\clack\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\clack.exe"" --url-handler ""%1"""
+; Clack writes this key when it starts (src/platform/plat_toast_win.c).
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Clack.Client"; Flags: dontcreatekey uninsdeletekey
 
 [Run]
 Filename: "{app}\clack.exe"; Description: "Start Clack"; Flags: nowait postinstall skipifsilent

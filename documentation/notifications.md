@@ -117,20 +117,27 @@ One `OsNotify` per window, owned by `workspaces.c` and lent to every workspace. 
 
 | Feature | macOS | Linux | Windows |
 | --- | --- | --- | --- |
-| Banner | `osascript` (`display notification`) | `notify-send` | `Shell_NotifyIconW` balloon (shown as a toast on Windows 10/11) |
+| Banner | `osascript` (`display notification`) | `notify-send` | native toast (`Windows.UI.Notifications`, `src/platform/plat_toast_win.c`) |
 | Dock / taskbar badge | `NSApp.dockTile.badgeLabel` via the Objective-C runtime | tray tooltip | red dot on the taskbar button (`ITaskbarList3::SetOverlayIcon`), count in its description and in the tray tooltip |
-| Banner click | no callback | no callback | opens the message (`NIN_BALLOONUSERCLICK` → `OS_NOTIFY_ACTION_OPEN_TARGET` → `app_jump_to_message`) |
+| Banner click | no callback | no callback | opens the message in the clicked toast (`plat_toast` → `OS_NOTIFY_ACTION_OPEN_TARGET` → `app_jump_to_message`) |
 | Attention | Dock bounce (`SDL_FlashWindow`) | taskbar urgency hint | taskbar flash |
 | Tray / menu bar | SDL3 tray: Show Clack, Do Not Disturb (1 h), Quit | same | same |
 | Sound | synthesized two-note chime through SDL3 audio (no files) | same | same |
 | Idle (auto Away) | `CGEventSourceSecondsSinceLastEventType` | Wayland `ext-idle-notify-v1` (Sway, Hyprland and others), then Mutter IdleMonitor or `org.freedesktop.ScreenSaver` over D-Bus, then X11 XScreenSaver (X11 sessions only) | `GetLastInputInfo` |
 
-The SDL3 tray is a StatusNotifierItem on Linux (it needs a desktop with an SNI host, such as KDE or GNOME with the AppIndicator extension) and a notification-area icon on Windows. The Windows banner uses its own short-lived notification-area icon on the Clack window; it is removed 10 seconds after the last banner.
+The SDL3 tray is a StatusNotifierItem on Linux (it needs a desktop with an SNI host, such as KDE or GNOME with the AppIndicator extension) and a notification-area icon on Windows.
+
+**Windows toasts.** They are plain C over the WinRT COM interfaces, with no C++/WinRT and no helper process.
+- **Identity:** Windows needs an app ID to show a toast. At startup Clack writes `HKCU\Software\Classes\AppUserModelId\Clack.Client` with its name and the path of `clack.png` next to `clack.exe`. The portable `.zip` therefore works without a Start-menu shortcut. The installers remove the key on uninstall.
+- **Clicks:** each toast remembers its own message. Windows reports the click on another thread, which only posts a window message; the main thread then opens the target. A minimized window is restored first.
+- **Notification center:** a toast that was not clicked stays there and still opens its message. Clack removes its toasts when it quits, because a click could no longer reach it.
+- **Failure:** if Windows has no notification service, Clack logs one warning and shows no banners. The badge, the taskbar flash and the sound still work.
 
 **Security of the banner helper.** Message text is attacker-controlled, so the helpers are run without a shell:
-- `posix_spawnp` with an argv array (`plat_spawn`): no shell, no string building. Windows calls `Shell_NotifyIconW` directly, with no helper process at all.
+- `posix_spawnp` with an argv array (`plat_spawn`): no shell, no string building. Windows uses no helper process at all.
 - The AppleScript is a fixed `on run argv … end run`. Title and body arrive as `argv` items, never as script source.
 - `notify-send` gets `--` before its positional arguments.
+- On Windows, title and body are escaped before they go into the toast's XML (`plat_toast_xml`), so a message cannot add images, buttons or links to it.
 - Text is cleaned first (`notify_clean_banner_text`): invalid UTF-8 gives an empty banner, bidi controls and combining-mark floods are removed (`unicode_sanitize`), C0/C1 control characters are dropped and the length is capped. A leading `-` becomes `‐` (U+2010), so it can never be read as an option.
 - Banners are rate-limited to one per second. Finished helper processes are reaped every frame.
 - With **Show message previews** off, the banner says only "New message".
@@ -156,12 +163,14 @@ Tray callbacks run on the main thread and only record an action. They wake the e
 | --- | --- |
 | `tests/unit/test_mentions.c` | The scanner, autocomplete queries, ranking, and who a message reaches. |
 | `tests/unit/test_dnd_schedule.c` | Quiet hours across midnight, snooze, `HH:MM` parsing, keywords, and every branch of `notify_decide`. |
+| `tests/unit/test_os_notify.c` | Banner text cleaning, helper arguments, and the escaping and size limits of the toast XML. |
+| `tests/integration/test_toast_win.c` | Windows only: a click on another thread reaches the main thread with the right message, and showing toasts through the real API where the session has a notification service. |
 | `tests/integration/test_part15.c` | Presence aggregation across two devices of one account, @groups, and mention routing to both of a user's devices through a live hub. |
 
 ## 10. Known limits
 
 - Replies and reactions create an Activity entry only when your original message is in the loaded part of the channel or in the open thread.
 - Clicking a banner opens the message on Windows only. The macOS and Linux helpers (`osascript`, `notify-send`) report no clicks.
-- On Windows, a click opens the target of the most recent alert, in the workspace that is active at that moment. With several workspaces, or several alerts in the same second, that can be a different message from the one in the banner.
-- Windows banners use the notification-area API, not WinRT toasts: WinRT toasts need an AppUserModelID registered by an installed Start-menu shortcut, and they bring in C++/WinRT.
+- On Windows, a click opens the message in the workspace that is active at that moment. With several workspaces, that can be the wrong one.
+- Windows toasts have not been checked by eye on a Windows desktop yet. If Clack crashes, its toasts stay in the notification center and clicking them does nothing.
 - The Windows taskbar badge is a dot, without the number. Linux has no taskbar badge; the count is in the tray tooltip.

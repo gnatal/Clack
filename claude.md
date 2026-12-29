@@ -65,7 +65,7 @@ Split allocations by lifetime instead of calling `malloc`/`free` per UI node or 
 ### Strict Module Dependency Rules
 Enforce a one-way dependency graph so modules stay independently testable:
 - **`core/`** (`arena`, `str`, `queue`, `log`, `err`) — depends on **nothing** (C11 stdlib only).
-- **`platform/`** (`plat_net`, `plat_fs`, `plat_paths`, `plat_proc`, `plat_time`, `plat_idle`, `plat_url_scheme`) — depends on `core/` only. New OS-specific code (`<windows.h>`, `<winsock2.h>`, `<sys/socket.h>`, `<sys/mman.h>`...) goes here. Outside it, only the per-OS `crypto/keychain_*.c` backends, `ui/platform/os_notify.c`, and small `#if`-guarded fallbacks such as `core/bigbuf.c` touch OS headers. Sockets stay plain `int` everywhere; only `plat_net.c` converts to Windows `SOCKET`.
+- **`platform/`** (`plat_net`, `plat_fs`, `plat_paths`, `plat_proc`, `plat_time`, `plat_idle`, `plat_url_scheme`, `plat_toast`) — depends on `core/` only. New OS-specific code (`<windows.h>`, `<winsock2.h>`, `<sys/socket.h>`, `<sys/mman.h>`...) goes here. Outside it, only the per-OS `crypto/keychain_*.c` backends, `ui/platform/os_notify.c`, and small `#if`-guarded fallbacks such as `core/bigbuf.c` touch OS headers. Sockets stay plain `int` everywhere; only `plat_net.c` converts to Windows `SOCKET`.
 - **`crypto/`**, **`db/`**, **`net/`**, **`media/`** — may depend on `core/` and `platform/`, **never** on `ui/` or each other (except `net/` using `crypto/` for TLS).
 - **`ui/`** — may read `AppState` and `core/`, **never** `#include`s `db.h`, `sqlite3.h`, or socket headers.
 - **`main.c` / `app.c`** — the only layer allowed to wire all subsystems together.

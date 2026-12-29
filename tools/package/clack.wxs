@@ -3,7 +3,7 @@
     wix build -arch x64 -d AppVersion=<v> -bindpath app=<staged folder> clack.wxs
 
   Per-user like the Inno Setup installer (no admin rights), with the same
-  HKCU clack:// keys `clack --register-url-handler` writes. The MSI exists
+  HKCU clack:// keys that Clack's register-url-handler option writes. The MSI exists
   for managed deployment (Intune, Group Policy), which prefers MSI packages.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
@@ -27,6 +27,7 @@
       <ComponentGroupRef Id="AppFiles" />
       <ComponentRef Id="UrlScheme" />
       <ComponentRef Id="StartMenu" />
+      <ComponentRef Id="ToastIdentity" />
     </Feature>
   </Package>
 
@@ -42,6 +43,14 @@
         <RegistryValue Type="string" Key="DefaultIcon" Value="&quot;[INSTALLFOLDER]clack.exe&quot;,0" />
         <RegistryValue Type="string" Key="shell\open\command"
                        Value="&quot;[INSTALLFOLDER]clack.exe&quot; --url-handler &quot;%1&quot;" />
+      </RegistryKey>
+    </Component>
+
+    <!-- Clack rewrites these values when it starts (src/platform/plat_toast_win.c). -->
+    <Component Id="ToastIdentity" Directory="INSTALLFOLDER" Guid="C47D9A35-1E86-4B02-8F5D-92B7E6000022">
+      <RegistryKey Root="HKCU" Key="Software\Classes\AppUserModelId\Clack.Client" ForceDeleteOnUninstall="yes">
+        <RegistryValue Type="string" Name="DisplayName" Value="Clack" KeyPath="yes" />
+        <RegistryValue Type="string" Name="IconUri" Value="[INSTALLFOLDER]clack.png" />
       </RegistryKey>
     </Component>
 

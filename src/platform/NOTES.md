@@ -226,6 +226,27 @@ Extracted code comments for `src/platform/`, anchored by file and nearby symbol.
 - `int32_t plat_tm_offset_seconds(const struct tm *local, const struct tm *utc);` — Difference between two broken-down times of the same instant, in seconds (local - utc). Pure; exposed for tests.
 - `int32_t plat_utc_offset_seconds(time_t t);` — This computer's offset from UTC at time t (e.g. -10800 for UTC-3).
 
+## `plat_toast.h`
+- **File overview:** Native Windows notifications. Only `plat_toast_xml` exists on other systems, so its tests run everywhere.
+- `typedef void (*PlatToastClickFn)(void *userdata, PlatToastTarget target);` — Called on the thread that created the toasts, while it dispatches window messages.
+- `ErrCode plat_toast_create(` — Call after SDL has opened its window: both want this thread to be a COM single-threaded apartment.
+
+## `plat_toast_xml.c`
+- `static bool toast_xml_is_noncharacter(` — U+FFFE and U+FFFF are valid UTF-8 but not allowed in XML: one in a message would make Windows reject the whole toast. Control characters are skipped for the same reason.
+- `static void toast_xml_append_text(` — Message text is hostile. Escaping keeps it from adding elements, such as an image fetched from a remote server.
+- `<audio silent="true"/>` — Clack plays its own chime.
+
+## `plat_toast_win.c`
+- `#define INITGUID` — Emits the WinRT interface ids here; no import library has them.
+- `#define TOAST_APP_ID` — The installers delete this registry key by name (`tools/package/clack.iss`, `clack.wxs`): change them together. The process does not take this id for itself (`SetCurrentProcessExplicitAppUserModelID`), because taskbar pins made from shortcuts without the id would stop grouping with the window.
+- `#define TOAST_MAX_LIVE     20u` — The notification center keeps at most 20 toasts per app. Holding a reference to each keeps its click handler connected.
+- `static HRESULT STDMETHODCALLTYPE toast_handler_query(` — `IAgileObject` lets Windows call the handler on its own thread instead of marshalling it to ours.
+- `static HRESULT STDMETHODCALLTYPE toast_handler_invoke(` — Runs on a Windows thread and may outlive `PlatToast`, so it touches only its own fields. Posting to a window that is gone fails harmlessly.
+- `static ErrCode toast_create_window(` — A message-only window: SDL's event loop dispatches messages for every window of the thread, and a posted message also wakes it.
+- `static ErrCode toast_register_app(void) {` — Rewritten at each start, because a portable copy may have moved.
+- `toast->is_ro_initialized` — SDL has usually initialized COM already. A different apartment type is an error here but does not stop the calls from working; only a successful call is undone.
+- `static void toast_clear_history(` — A toast left behind after quitting could not open anything.
+
 ## `plat_udp.c`
 - **File overview:** Dual-stack UDP for call media: one socket and one address type for IPv4 and IPv6, used by the hub's relay and the client's call engine.
 - `bool plat_udp_addr_for_socket(const PlatUdpAddr *addr, const PlatUdpSocket *socket, PlatUdpA...` — A dual-stack socket reaches IPv4 peers only through IPv4-mapped IPv6 addresses.

@@ -626,6 +626,7 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 - `notify_clean_banner_text(str_from_cstr("abc"), NULL, 0);` — No crash.
 - `const char *same[] = {"test", "$(echo x); rm -rf /nonexistent", "=", "$(echo x); rm -rf /none...` — `test A = B` exits 0 only if A and B arrive as the same literal string. Through a shell, $(...) and ; would have been interpreted.
 - `CHECK(plat_child_wait(&child) == 1);` — Not equal: nothing was expanded.
+- `static void test_toast_xml_bounds(void) {` — The longest banner made only of `&`, the character that grows most, fits the toast buffer.
 - `CHECK(err == ERR_UNAVAILABLE || plat_child_wait(&child) == 127);` — posix_spawnp reports a missing program either at once or as exit 127.
 
 ## `test_permalink.c`

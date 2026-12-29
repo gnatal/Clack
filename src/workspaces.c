@@ -273,11 +273,18 @@ int64_t workspaces_next_deadline_ms(const Workspaces *ws) {
     return due;
 }
 
+static void ws_raise_window(SDL_Window *window) {
+    SDL_ShowWindow(window);
+    if ((SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) != 0) {
+        SDL_RestoreWindow(window);
+    }
+    SDL_RaiseWindow(window);
+}
+
 static void ws_apply_tray(Workspaces *ws, OsNotifyAction action) {
     switch (action) {
     case OS_NOTIFY_ACTION_SHOW:
-        SDL_ShowWindow(ws->window);
-        SDL_RaiseWindow(ws->window);
+        ws_raise_window(ws->window);
         break;
     case OS_NOTIFY_ACTION_TOGGLE_DND: {
         bool is_dnd = app_notify_is_dnd(ws->apps[ws->active]);
@@ -288,8 +295,7 @@ static void ws_apply_tray(Workspaces *ws, OsNotifyAction action) {
         break;
     }
     case OS_NOTIFY_ACTION_OPEN_TARGET: {
-        SDL_ShowWindow(ws->window);
-        SDL_RaiseWindow(ws->window);
+        ws_raise_window(ws->window);
         OsNotifyTarget target = {0};
         if (os_notify_take_target(ws->os, &target) && target.channel_id != 0) {
             app_jump_to_message(ws->apps[ws->active], target.channel_id, target.message_id);

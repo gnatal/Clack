@@ -109,6 +109,7 @@ Extracted code comments for `src/`, anchored by file and nearby symbol.
 - `ws->apps[i]->needs_redraw = false;` — Not drawn; its tile may change.
 - `static void ws_switch(Workspaces *ws, uint32_t index, Arena *frame) {` — Leaves the feed where it was (Clay's scroll state is per element id, so it is shared by all workspaces): the outgoing feed's anchor is saved, the incoming one restored on the next frame.
 - `app_prefs_init(app);` — Picks up a theme or zoom changed in another workspace.
+- `static void ws_raise_window(SDL_Window *window) {` — On Windows `SDL_RaiseWindow` leaves a minimized window minimized, so it is restored first. Only then: restoring a maximized window would shrink it.
 - `static void ws_apply_tray(Workspaces *ws, OsNotifyAction action) {` — Tray menu actions apply to the whole window (every workspace).
 - `static void ws_update_badge(Workspaces *ws) {` — The Dock badge: unread mentions and direct messages across workspaces.
 - `ws->apps[i]->needs_redraw = false;` — Not drawn.

@@ -13,6 +13,7 @@ $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
 $base = Join-Path (Resolve-Path $Dist) "Clack-$Version-windows-x86_64"
 $installDir = Join-Path $env:LOCALAPPDATA 'Programs\Clack'
 $urlKey = 'HKCU:\Software\Classes\clack\shell\open\command'
+$toastKey = 'HKCU:\Software\Classes\AppUserModelId\Clack.Client'
 $work = Join-Path ([IO.Path]::GetTempPath()) "clack-verify-$PID"
 New-Item -ItemType Directory $work | Out-Null
 
@@ -32,6 +33,7 @@ function Invoke-Checked([string]$File, [string[]]$Arguments, [string]$What) {
 }
 
 function Test-App([string]$Dir) {
+    if (-not (Test-Path "$Dir\clack.png")) { throw 'the notification icon is missing' }
     Invoke-Checked "$Dir\clack.exe" @('--self-check') 'self-check'
     Invoke-Checked "$Dir\clack_server.exe" @('--version') 'server version'
     $shot = "$work\shot.bmp"
@@ -55,6 +57,7 @@ function Test-UrlScheme() {
 function Test-Removed() {
     if (Test-Path "$installDir\clack.exe") { throw 'uninstall left clack.exe behind' }
     if (Test-Path $urlKey) { throw 'uninstall left the clack:// key behind' }
+    if (Test-Path $toastKey) { throw 'uninstall left the notification key behind' }
 }
 
 try {
