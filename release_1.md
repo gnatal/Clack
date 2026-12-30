@@ -109,7 +109,8 @@ Follow [`documentation/release_checklist.md`](documentation/release_checklist.md
 ## 7. Enterprise self-hosting
 
 - [x] **Browser SSO sign-in (PKCE).** Tested end to end against a real hub and a simulated identity provider, not yet with a commercial one; see [`documentation/enterprise_self_hosting.md`](documentation/enterprise_self_hosting.md#signing-in-from-the-desktop-client).
-- [ ] Native SAML 2.0. An OIDC bridge works today.
+  - [x] **Server:** the hub sends the identity provider's addresses when it refuses an SSO sign-in, or a password while passwords are off, so a new client can start. It also refuses an SSO sign-in under a user name that is not the account's own. No protocol bump, but hubs must be updated: with an older one, the client says that the server does not offer single sign-on. See [`documentation/protocol_v19.md`](documentation/protocol_v19.md#4-sso-sign-in-packet_auth-method-proto_auth_sso--4).
+- [x] **Native SAML 2.0.** The hub is the SAML service provider and clients sign in as with OpenID Connect, with no protocol bump. Keycloak 26 answers were accepted by a real hub, and the full sign-in is tested with a simulated provider; not yet with Okta, Entra ID, Google or AD FS. Needs libxml2, and an HTTPS proxy in front of `/saml/*`. See [`documentation/enterprise_self_hosting.md`](documentation/enterprise_self_hosting.md#saml-20).
 - [ ] SCIM Groups.
 - [ ] Email invites (SMTP) and allowed email domains for sign-up.
 - [ ] Key escrow to an organization's KMS. The compliance flag and badge exist, the escrow does not.

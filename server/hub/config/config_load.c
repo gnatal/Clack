@@ -183,6 +183,8 @@ void server_config_to_hub(const ServerConfig *config, HubConfig *out) {
     h.compliance_flags = config->compliance_flags;
     h.export_dir = (config->export_dir[0] != '\0') ? config->export_dir : NULL;
     h.sso = config->sso;
+    h.saml_host = (config->saml_host[0] != '\0') ? config->saml_host : NULL;
+    h.saml_port = config->saml_port;
     h.has_scim_token = config->has_scim_token;
     memcpy(h.scim_token_hash, config->scim_token_hash, sizeof(h.scim_token_hash));
     *out = h;

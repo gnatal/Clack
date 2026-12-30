@@ -239,6 +239,10 @@ static int hub_poll_timeout(const Hub *hub, int64_t now) {
     if (hooks_deadline != INT64_MAX && hooks_deadline - now < wait) {
         wait = hooks_deadline - now;
     }
+    int64_t saml_deadline = hub_http_next_deadline(&hub->admin.saml_http);
+    if (saml_deadline != INT64_MAX && saml_deadline - now < wait) {
+        wait = saml_deadline - now;
+    }
     int64_t admin_deadline = hub_http_next_deadline(&hub->ops.admin);
     if (admin_deadline != INT64_MAX && admin_deadline - now < wait) {
         wait = admin_deadline - now;
@@ -299,6 +303,8 @@ typedef struct {
     size_t admin_count;
     size_t hooks_start;
     size_t hooks_count;
+    size_t saml_start;
+    size_t saml_count;
     size_t fed_start;
     size_t fed_count;
     size_t conn_start;
@@ -322,6 +328,8 @@ static HubLoopSlots hub_loop_collect(Hub *hub, HubLoop *loop) {
     s.admin_start = hub_loop_push_many(loop, s.admin_count);
     s.hooks_count = hub_http_poll_fds(&hub->apps.hooks, &loop->fds[loop->count]);
     s.hooks_start = hub_loop_push_many(loop, s.hooks_count);
+    s.saml_count = hub_http_poll_fds(&hub->admin.saml_http, &loop->fds[loop->count]);
+    s.saml_start = hub_loop_push_many(loop, s.saml_count);
     s.fed_count = hub_fed_poll_fds(hub, &loop->fds[loop->count]);
     s.fed_start = hub_loop_push_many(loop, s.fed_count);
     s.conn_start = loop->count;
@@ -362,6 +370,7 @@ static void hub_iterate(Hub *hub, HubLoop *loop) {
     }
     hub_http_on_poll(hub, &hub->ops.admin, &fds[s.admin_start], s.admin_count, link_now_ms());
     hub_http_on_poll(hub, &hub->apps.hooks, &fds[s.hooks_start], s.hooks_count, link_now_ms());
+    hub_http_on_poll(hub, &hub->admin.saml_http, &fds[s.saml_start], s.saml_count, link_now_ms());
     hub_fed_on_poll(hub, &fds[s.fed_start], s.fed_count);
     if ((fds[1].revents & POLLIN) != 0) {
         hub_accept_pending(hub, hub->listen_fd);
@@ -382,7 +391,8 @@ ErrCode hub_run(Hub *hub) {
     if (hub == NULL) {
         return ERR_INVALID_ARG;
     }
-    size_t slots = HUB_MAX_CONNS + 5u + HUB_ADMIN_MAX_CONNS + 1u + HUB_HOOKS_MAX_CONNS + 1u + HUB_MAX_FED_PEERS;
+    size_t slots = HUB_MAX_CONNS + 5u + HUB_ADMIN_MAX_CONNS + 1u + HUB_HOOKS_MAX_CONNS + 1u +
+                   HUB_SAML_MAX_CONNS + 1u + HUB_MAX_FED_PEERS;
     HubLoop loop = {0};
     loop.fds = calloc(slots, sizeof(*loop.fds));
     loop.keys = calloc(slots, sizeof(*loop.keys));

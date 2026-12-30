@@ -80,6 +80,7 @@ The TOML reader is a deliberately strict subset:
 | `[workspace]` | `name`, `registration` (`open` \| `invite_only` \| `closed`, default **invite_only**), `member_invites`, `handle_suffixes` |
 | `[admin]` | `enabled`, `bind` (127.0.0.1), `port` (9200) |
 | `[webhooks]` | `enabled` (false), `bind` (127.0.0.1), `port` (9300), `public_url` |
+| `[sso]`, `[saml]`, `[scim]` | see [enterprise_self_hosting.md](enterprise_self_hosting.md#8-single-sign-on-openid-connect-or-saml-20) |
 | `[tls]` | `cert`, `key` (both or neither) |
 | `[storage]` | `db`, `blob_dir`, `segment_dir`, `max_segment_bytes` |
 | `[limits]` | `user_byte_quota`, `rate_burst`, `rate_per_sec`, `register_burst`, `register_per_sec` |

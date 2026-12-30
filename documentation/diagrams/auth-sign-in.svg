@@ -48,9 +48,9 @@
 <text x="488.0" y="399.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">With two-factor on, the hub asks TOTP_VERIFY and</text>
 <text x="488.0" y="417.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">waits up to 3 minutes. 5 wrong codes per 15 minutes.</text>
 <rect x="856.0" y="138.0" width="384.0" height="106.5" rx="12" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6" stroke-dasharray="5 4"/>
-<text x="872.0" y="166.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#1e3a8a" text-anchor="start">Single sign-on (OIDC)</text>
-<text x="872.0" y="189.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">The provider's ID token. The hub side is done; the desktop</text>
-<text x="872.0" y="207.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">browser flow is not shipped yet.</text>
+<text x="872.0" y="166.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#1e3a8a" text-anchor="start">Single sign-on (OIDC or SAML)</text>
+<text x="872.0" y="189.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">The provider's ID token from the browser sign-in, or a</text>
+<text x="872.0" y="207.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">one-time ticket after the hub checked a SAML answer.</text>
 <text x="872.0" y="228.5" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="700" fill="#2563eb" text-anchor="start">AUTH SSO</text>
 <rect x="856.0" y="258.5" width="384.0" height="52.0" rx="9" fill="#ffffff" stroke="#a7f3d0" stroke-width="1.2"/>
 <circle cx="876.0" cy="284.5" r="10" fill="#059669" stroke="none" stroke-width="1.5"/>

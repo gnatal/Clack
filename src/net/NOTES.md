@@ -1360,5 +1360,6 @@ Extracted code comments for `src/net/`, anchored by file and nearby symbol.
 ## `sso_callback.c`
 - **File overview:** The loopback listener and the callback request. Any local program can connect to it, so nothing counts until `state` matches.
 - `#define SSO_REQUEST_MS        1000u` — Browsers open spare connections and send nothing on them; the real one waits in the backlog meanwhile.
+- `bool sso_query_find_wrapped(StrSlice query, const char *name, char *out, size_t cap) {` — Also accepts line breaks, for the wrapped base64 of a SAML form. Like `sso_query_find`, it refuses a repeated name.
 - `SsoCallbackKind sso_callback_parse(StrSlice request, const char *state, char out_code[SSO_MAX_CODE_BYTES + 1]) {` — A wrong or repeated `state` is `OTHER`, not `REFUSED`: a stranger must not be able to end the sign-in.
 - `ErrCode sso_listener_open(int *out_fd, uint16_t *out_port) {` — No address reuse, so another program cannot share the port.

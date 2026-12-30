@@ -65,4 +65,4 @@ Loopback admin listener, metrics, live reload and the --status monitor.
 - `HubAdminConn *admin_conns;` — HUB_ADMIN_MAX_CONNS slots.
 
 ## `hub_http.c`
-- **File overview:** The small HTTP/1.1 listener shared by the admin/SCIM port and incoming webhooks: fixed connection slots, one request per connection, bounded buffers and deadlines, driven by the hub's poll loop. Each listener brings its own `HubHttpSpec`, so the webhook port can never reach an admin route.
+- **File overview:** The small HTTP/1.1 listener shared by the admin/SCIM port, incoming webhooks and SAML sign-in: fixed connection slots, one request per connection, bounded buffers and deadlines, driven by the hub's poll loop. Each listener brings its own `HubHttpSpec`, so the webhook port can never reach an admin route.

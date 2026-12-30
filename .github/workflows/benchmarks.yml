@@ -96,6 +96,7 @@ jobs:
             mingw-w64-ucrt-x86_64-opus
             mingw-w64-ucrt-x86_64-libpng
             mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-libxml2
       - name: Build Release
         run: |
           cmake --preset windows-release

@@ -112,6 +112,18 @@ format = "text"
 #allowed_domains = "example.com"
 #auto_provision = true
 #disable_passwords = false
+#protocol = "oidc"
+
+# SAML 2.0 instead of OpenID Connect: set protocol = "saml" in [sso] above.
+# issuer is then the provider's entity ID and client_id this hub's own; the
+# two URLs and jwks_file are not used. Browsers must reach public_url/saml/
+# through your TLS proxy, which forwards it to this port.
+#[saml]
+#idp_url = "https://idp.example.com/saml/sso"
+#certificate_file = "/etc/clack/idp-saml.pem"
+#public_url = "https://chat.example.com"
+#bind = "127.0.0.1"
+#port = 9400
 
 # Part 21: SCIM 2.0 provisioning on the [admin] listener. Generate with
 # `clack_server --scim-token`: give the token to the identity provider and

@@ -50,6 +50,7 @@ int64_t hub_http_next_deadline(const HubHttpListener *listener);
 
 void hub_http_respond(HubHttpConn *conn, int status, const char *reason, const char *content_type, const char *body,
                       size_t body_len);
+void hub_http_redirect(HubHttpConn *conn, const char *location);
 void hub_http_respond_text(HubHttpConn *conn, int status, const char *reason, const char *text);
 
 size_t hub_http_header_end(const HubHttpConn *conn);

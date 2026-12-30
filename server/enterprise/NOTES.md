@@ -26,6 +26,8 @@ Roles, admin operations, moderation, SCIM, SSO, federation, audit log and admin 
 - `int64_t scim_denied_audit_ms;` — Wall clock of the last audited bad SCIM token.
 - `int64_t policy_issued_at_ms;` — When the signed compliance policy was made.
 - `HubSso *sso;` — NULL when SSO is off (hub_sso.c).
+- `HubSaml *saml;` — NULL unless `protocol = "saml"` (hub_saml.c).
+- `HubHttpListener saml_http;` — A port of its own, so the public proxy can never reach `/metrics` or SCIM.
 - `typedef struct {` — What a spent invite grants: nothing special (kind NONE: #general), or guest access to these channels.
 
 ## `audit_log.c`
@@ -291,6 +293,50 @@ Roles, admin operations, moderation, SCIM, SSO, federation, audit log and admin 
 - `hub_accept_with_password(hub, conn, index);` — Multi-factor is the provider's job.
 - `return err;` — A refusal is sent by hub_handle_auth.
 - `if (hub_find_user_by_name(hub, p->data.auth.name) != index) {` — Session tokens are checked against the account name, so a sign-in under another name would work once and fail on the next connection.
+
+- `static ErrCode hub_sso_verify(Hub *hub, const Packet *p, OidcClaims *out_claims) {` — With SAML the ID token is a ticket from hub_saml.c; the account rules after it are shared.
+
+## `hub_saml.c`
+- **File overview:** The hub as a SAML 2.0 service provider. To the client it looks like an OpenID Connect provider with PKCE (`/saml/login`, `/saml/token`), so the client's browser flow works unchanged. To the identity provider it is a service with an ACS address (`/saml/acs`). The SAML answer itself never reaches the client: a native app has no fixed HTTPS address to receive it, and it would not fit in AUTH.
+- `typedef struct {` (`SamlLogin`) — One sign-in, moving through provider, code and ticket. Each step replaces or clears the secret of the step before, so every value works once. Kept in memory only: a restart ends sign-ins in progress.
+- `static SamlLogin *saml_login_new(HubSaml *saml, int64_t now_ms) {` — Starting a sign-in needs no authentication, so the table is fixed and gives up the oldest one still at the provider. Sign-ins the provider already confirmed are never dropped.
+- `static bool saml_redirect_is_loopback(const char *uri) {` — Anything but the client's own listener would make the hub an open redirector that leaks codes.
+- `snprintf(fresh.request_id, sizeof(fresh.request_id), "_%s", random);` — An XML ID cannot start with a digit. It is also the RelayState, which SAML limits to 80 bytes.
+- `if (!rate_bucket_take(&saml->verify_bucket, &VERIFY_RATE, link_now_ms())) {` — XML and RSA work happens on the hub thread before anyone is authenticated, so it must not be able to stall the chat.
+- `saml_send_to_client(c, login, "error", "access_denied");` — The client stops waiting at once instead of after 5 minutes. The reason goes to the log only.
+- `saml_login_clear(login);` in `saml_route_token` — A wrong verifier means someone else has the code: it is spent.
+
+## `sso_internal.h`
+- **File overview:** Shared by hub_sso.c and hub_saml.c only.
+
+## `saml/`
+- **File overview:** Everything that reads or writes SAML XML. libxml2 parses and canonicalizes, OpenSSL checks signatures; neither is reimplemented here. `saml_response_none.c` replaces the readers in builds without libxml2.
+
+## `saml/saml_xml.c`
+- `static bool saml_xml_is_plain(StrSlice xml) {` — Refuses `<!` and `<?` anywhere after the XML declaration. That removes DTDs and entities (XXE, entity bombs), and comments, which have split Name IDs in other SAML libraries (`admin<!---->.evil`). In well-formed XML `<` cannot appear in text or attribute values, so nothing legitimate is lost.
+- `xmlCtxtReadMemory(ctx, xml.ptr, (int)xml.len, NULL, "UTF-8", options);` — The explicit encoding overrides the document's own declaration, so the parser reads the same characters that were checked.
+- `xmlSetGenericErrorFunc(NULL, saml_xml_discard_error);` — libxml2 prints canonicalization errors to stderr even with `XML_PARSE_NOERROR`. The setting is per thread.
+- `static int saml_c14n_is_visible(void *ctx, xmlNode *node, xmlNode *parent) {` — Attributes and namespaces are visible with their element (`parent`). Leaving out `excluded` is the enveloped-signature transform.
+- `static int saml_c14n_write(void *ctx, const char *data, int len) {` — Canonical XML repeats namespace declarations, so a 64 KiB document can grow to many megabytes. The cap stops that.
+
+## `saml/saml_signature.c`
+- `bool saml_signature_verify(const xmlNode *signature, const xmlNode *signed_element, const SamlKeys *keys) {` — The digest is taken over the element passed in, never over one looked up by ID. The claims are later read from that same node, which is what defeats signature wrapping.
+- `static const SamlAlgorithm SIGNATURE_METHODS[] = {` — No SHA-1 and no HMAC.
+- `static bool saml_read_transforms(const xmlNode *reference, char prefixes[SAML_MAX_URI_BYTES]) {` — Exactly the two transforms SAML allows, in that order. XPath and XSLT would let the sender choose what is signed.
+- `static bool saml_ecdsa_to_der(const uint8_t *sig, size_t len, uint8_t der[SAML_EC_DER_BYTES], size_t *out_len) {` — XML signatures hold the two numbers side by side; OpenSSL wants DER.
+- `static int saml_no_passphrase(char *buf, int size, int is_writing, void *ctx) {` — Otherwise OpenSSL would ask on the terminal.
+
+## `saml/saml_response.c`
+- `assertions += (strcmp((const char *)n->name, "Assertion") == 0) ? 1u : 0u;` — Counted at any depth and in any namespace: a second one is only useful for wrapping attacks.
+- `static const char *saml_check_signatures(const xmlNode *response, const xmlNode *assertion, const SamlKeys *keys) {` — One valid signature is enough, but a bad one next to it is still a refusal.
+
+## `saml/saml_claims.c`
+- `const char *saml_claims_check(const xmlNode *response, const xmlNode *assertion, const SamlExpect *expect,` — NULL, or the reason for the operator's log. When only the assertion is signed, the status, destination and request ID on the response are not protected, so the recipient and request ID are checked again inside the assertion.
+- `static bool saml_confirmation_is_valid(const xmlNode *confirmation, const SamlExpect *expect) {` — The bearer rules of the SAML web browser profile, which also forbids `NotBefore` here.
+- `static void saml_read_email(const xmlNode *assertion, const xmlNode *subject, SamlIdentity *out) {` — Lower case, because the allowed domains are.
+
+## `saml/saml_request.c`
+- `static size_t saml_deflate_stored(const char *data, size_t len, uint8_t *out) {` — The redirect binding requires DEFLATE. A stored block is valid DEFLATE without a compressor.
 
 ## `moderation_api.h`
 - `ErrCode hub_handle_report_message(Hub *hub, HubConn *conn, const Packet *packet);` — --- Moderation, bans, posting, barriers, retention (hub_moderation.c, Part 21) ---

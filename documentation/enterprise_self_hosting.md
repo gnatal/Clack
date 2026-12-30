@@ -89,7 +89,7 @@ clack_server --config clack-server.toml --audit-jsonl /var/log/clack/audit.jsonl
 
 The JSON Lines output (`id, at_ms, actor_id, action, target, target_id, detail, prev_hash, hash`) can be ingested directly by Splunk, Elastic or Loki. Ship it periodically and keep the last `hash` you shipped: a later export must continue from it.
 
-## 8. Single sign-on (OpenID Connect)
+## 8. Single sign-on (OpenID Connect or SAML 2.0)
 
 ```toml
 [sso]
@@ -129,7 +129,78 @@ What the client does, step by step:
 
 The client does not check the ID token's signature: the hub is what decides. Codes, tokens and the PKCE verifier are never written to disk or logged.
 
-SAML 2.0 providers are supported through an OIDC bridge in front of them, such as Keycloak, Dex or Authentik. A native SAML parser is deliberately not part of the hub (see Deferred).
+### SAML 2.0
+
+When the identity provider speaks SAML and not OpenID Connect, the hub can be the SAML service provider itself. People sign in the same way (**Use single sign-on**, then **Continue in browser**), and clients that already support single sign-on need no update.
+
+```toml
+[sso]
+enabled = true
+protocol = "saml"
+issuer = "https://idp.example.com/entity"        # the provider's entity ID, exactly
+client_id = "https://chat.example.com/saml"      # this hub's own entity ID: any URL you choose
+allowed_domains = "example.com"                  # optional, see below
+auto_provision = true
+disable_passwords = false
+
+[saml]
+idp_url = "https://idp.example.com/saml/sso"     # the provider's HTTP-Redirect sign-in URL
+certificate_file = "/etc/clack/idp-saml.pem"     # the provider's signing certificate(s), PEM
+public_url = "https://chat.example.com"          # where browsers reach this hub over HTTPS
+bind = "127.0.0.1"                               # default
+port = 9400                                      # default
+```
+
+`authorize_url`, `token_url` and `jwks_file` are not used with SAML.
+
+**1. Forward `/saml/*` to the hub.** The SAML port speaks plain HTTP and serves nothing but sign-in, so put your TLS proxy in front of it and forward only that path:
+
+```
+chat.example.com {
+    handle /saml/* {
+        reverse_proxy 127.0.0.1:9400
+    }
+}
+```
+
+The Caddyfile for Docker Compose already does this. There, also set `CLACK_SAML_BIND=0.0.0.0` so that the Caddy container reaches the port, and mount the certificate file. Limit the request rate of `/saml/login` in the proxy if the hub is on the open internet: the hub remembers at most 512 sign-ins in progress and drops the oldest first.
+
+**2. Register the hub with the provider.** Import `https://chat.example.com/saml/metadata`, or type:
+
+| Setting | Value |
+| :--- | :--- |
+| Entity ID / Audience | the `client_id` above |
+| ACS / Reply URL (HTTP-POST) | `https://chat.example.com/saml/acs` |
+| Name ID format | **persistent**, or another value that never changes for a person. `transient` is refused. |
+| Signature | sign the assertion, the response or both, with SHA-256 or stronger |
+| Assertion encryption | off |
+| Signed requests | not required: the hub does not sign its requests |
+| Attribute `email` | needed only with `allowed_domains` |
+
+**3. Save the provider's signing certificate** to `certificate_file`. The hub reads the file again when it changes. When the provider rotates its key, put the old and the new certificate in the file (up to 8) until the change is done.
+
+If a sign-in is refused, the hub's log gives the reason, for example `saml: sign-in refused: the assertion was issued for another service (Audience)`.
+
+What to know:
+
+- **The Name ID is the account.** Changing its format at the provider later gives everyone a new identity. With SCIM, `externalId` (or `userName` when there is none) must equal the Name ID.
+- **Email.** SAML cannot say whether an address was verified, so `allowed_domains` trusts the address that the provider sends. Do not let people edit that attribute themselves. The hub reads the attributes `email`, `mail`, `emailAddress` and their usual `urn:oid` and `schemas.xmlsoap.org` names, or the Name ID when its format is `emailAddress`.
+- **Certificates are pinned.** Only the keys in your file count. The expiry date and the issuer of a certificate are not checked, and a certificate inside the message is ignored.
+- **Not supported:** sign-in started at the provider's portal, single logout, encrypted assertions, signed requests, and SHA-1 signatures.
+- **Restart.** Except for the certificate file, these settings need a restart.
+
+What the hub does, step by step:
+
+1. `/saml/login` takes the client's normal PKCE request. The only accepted redirect is `http://127.0.0.1:<port>/callback`. The hub remembers the sign-in for 5 minutes and sends the browser to the provider with a new request ID.
+2. `/saml/acs` receives the provider's answer. It must belong to a remembered request, and each request is answered once, so a stolen answer cannot be replayed.
+3. The XML must be plain UTF-8, at most 64 KiB, without comments, CDATA, processing instructions or a DOCTYPE. libxml2 parses it with network access off.
+4. Every signature must sit directly on the response or on its only assertion, refer to that element, and verify with a configured key (RSA of 2048 bits or more, or ECDSA P-256, over exclusive canonical XML). At least one is required.
+5. Issuer, audience, recipient, destination, request ID, status and validity times must all match, with 60 seconds of tolerance for clocks.
+6. The browser takes a one-time code back to Clack. Clack exchanges it with its PKCE verifier at `/saml/token` for a one-time ticket, and signs in with that ticket and its nonce. Both expire after 60 seconds.
+
+This was tested against Keycloak 26 up to the ticket, and end to end (client, hub and a simulated provider) in `tests/integration/test_sso_sign_in.c`. It has not been tested with Okta, Entra ID, Google or AD FS.
+
+The hub needs libxml2 and OpenSSL for this. A build without them refuses to start with `protocol = "saml"`.
 
 ## 9. SCIM 2.0 provisioning
 
@@ -172,13 +243,14 @@ Either flag is part of the hub's signed workspace policy. The hub signs the flag
 ## 12. Hardening checklist
 
 - Keep `[admin]` bound to `127.0.0.1`. Expose `/scim/v2` only through a TLS proxy that restricts source addresses to your identity provider.
+- With SAML, forward only `/saml/*` to the SAML port, over HTTPS.
 - Ship `--audit-jsonl` off the host, and alert on `authorization_denied` bursts.
 - Run `--verify-audit` and `--verify-export` from monitoring.
 - Have at least two owners, so losing one account never locks the workspace.
 
 ## Deferred
 
-- **Native SAML 2.0.** Use an OIDC bridge (Keycloak, Dex, Authentik).
+- **SAML extras:** single logout, sign-in started at the provider, encrypted assertions and signed requests.
 - **SCIM Groups** (mapping IdP groups to Clack user groups) and **SMTP invite emails / sign-up domain allowlists.** Invites are links, and sign-up mode is set in the config file.
 - **Org-held key escrow (EKM).** The flag is announced and badged, but clients do not yet escrow keys to an organization KMS.
 - **Exports** run synchronously on the hub thread and list attachments by hash instead of embedding them.

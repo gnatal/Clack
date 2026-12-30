@@ -868,9 +868,9 @@
             its signed size and kept only if its SHA-256 matches. Clack opens the installer with the OS and never
             runs it itself.</li>
           <li><strong>Strict builds, every time.</strong> The code compiles with <code>-Werror -Wconversion</code>
-            and is tested under AddressSanitizer and UndefinedBehaviorSanitizer. There are 95 test suites, plus
-            7 fuzz targets for the protocol, media, avatar and theme JSON parsers and the hub's TOML config, SCIM and
-            segment-recovery code. Segment files are also cut at every byte a crash could leave behind.</li>
+            and is tested under AddressSanitizer and UndefinedBehaviorSanitizer. There are 122 test suites, plus
+            9 fuzz targets for the protocol, media, avatar, card and theme JSON parsers and the hub's TOML config,
+            SCIM, SAML and segment-recovery code. Segment files are also cut at every byte a crash could leave behind.</li>
         </ul>
       </div>
     </section>
@@ -1280,7 +1280,7 @@
             <p>Protocol v19 with Owner/Admin/Member/Guest roles, channel managers and announcement-only posting,
               an in-app Admin Console, end-to-end encrypted message reports and a moderation queue, retention
               and blob garbage collection, a hash-chained audit log with JSONL export, Slack-compatible ZIP
-              export, OpenID Connect single sign-on in the browser, SCIM 2.0, information barriers, and a signed legal-hold badge.</p>
+              export, OpenID Connect and SAML 2.0 single sign-on in the browser, SCIM 2.0, information barriers, and a signed legal-hold badge.</p>
           </li>
           <li class="step step--done">
             <span class="step__tag">Done</span>
@@ -1332,7 +1332,7 @@
           <div>
             <h4>Enterprise self-hosting</h4>
             <ul>
-              <li>Native SAML 2.0 and SCIM groups</li>
+              <li>SCIM groups</li>
               <li>Email invites and allowed sign-up domains</li>
               <li>Key escrow to your organization's KMS</li>
               <li>Background exports that include attachments</li>
@@ -1367,15 +1367,15 @@ brew install cmake ninja pkgconf sdl3 sdl3_ttf libsodium sqlite ffmpeg opus libp
 
 # Debian 13 / Ubuntu 25.04+
 sudo apt install build-essential cmake ninja-build pkg-config libsdl3-dev libsdl3-ttf-dev \
-  libsqlite3-dev libsodium-dev libssl-dev libpng-dev libopus-dev libavcodec-dev libavformat-dev \
+  libsqlite3-dev libsodium-dev libssl-dev libxml2-dev libpng-dev libopus-dev libavcodec-dev libavformat-dev \
   libavutil-dev libswscale-dev libswresample-dev libsecret-1-dev fonts-noto-color-emoji
 
 # Arch Linux
 sudo pacman -S --needed base-devel cmake ninja pkgconf sdl3 sdl3_ttf sqlite libsodium \
-  openssl opus ffmpeg libpng libsecret noto-fonts noto-fonts-emoji
+  openssl libxml2 opus ffmpeg libpng libsecret noto-fonts noto-fonts-emoji
 
 # Windows: MSYS2 UCRT64 shell
-pacman -S --needed git mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,pkgconf,sdl3,sdl3-ttf,sqlite3,libsodium,ffmpeg,opus,libpng,openssl}</code></pre>
+pacman -S --needed git mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,pkgconf,sdl3,sdl3-ttf,sqlite3,libsodium,ffmpeg,opus,libpng,openssl,libxml2}</code></pre>
         </div>
         <div class="code">
           <p class="code__label">Build</p>

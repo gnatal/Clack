@@ -40,6 +40,19 @@ typedef struct {
 
 #define HUB_MAX_SSO_DOMAINS      8u
 #define HUB_MAX_SSO_DOMAIN_BYTES 63u
+#define HUB_MAX_SAML_URL_BYTES   512u
+#define HUB_MAX_SAML_BASE_BYTES  150u
+
+typedef enum {
+    HUB_SSO_OIDC,
+    HUB_SSO_SAML,
+} HubSsoProtocol;
+
+typedef struct {
+    char idp_url[HUB_MAX_SAML_URL_BYTES + 1];
+    char certificate_path[HUB_MAX_PATH_BYTES];
+    char public_url[HUB_MAX_SAML_BASE_BYTES + 1];
+} HubSamlConfig;
 
 typedef struct {
     bool is_enabled;
@@ -52,6 +65,8 @@ typedef struct {
     uint32_t allowed_domain_count;
     bool auto_provision;
     bool disable_passwords;
+    HubSsoProtocol protocol;
+    HubSamlConfig saml;
 } HubSsoConfig;
 
 typedef struct {
@@ -97,6 +112,8 @@ typedef struct {
     uint8_t compliance_flags;
     const char *export_dir;
     HubSsoConfig sso;
+    const char *saml_host;
+    uint16_t saml_port;
     bool has_scim_token;
     uint8_t scim_token_hash[AUTH_SECRET_HASH_BYTES];
 } HubConfig;
@@ -113,6 +130,7 @@ void hub_request_reload(Hub *hub);
 ErrCode hub_apply_live_settings(Hub *hub, const HubLiveSettings *settings);
 uint16_t hub_admin_port(const Hub *hub);
 uint16_t hub_webhook_port(const Hub *hub);
+uint16_t hub_saml_port(const Hub *hub);
 bool hub_uses_tls(const Hub *hub);
 void hub_identity_fingerprint(const Hub *hub, char out[AUTH_FINGERPRINT_CHARS]);
 void hub_identity_public(const Hub *hub, uint8_t out[AUTH_IDENTITY_PUBLIC_BYTES]);

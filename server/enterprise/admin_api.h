@@ -28,5 +28,6 @@ ErrCode hub_provision_external_account(Hub *hub, StrSlice name, StrSlice subject
 bool hub_scim_is_request(const HubHttpConn *c);
 void hub_scim_route(Hub *hub, HubHttpConn *c);
 bool hub_sso_is_enabled(const Hub *hub);
+ErrCode hub_saml_open(Hub *hub);
 
 #endif

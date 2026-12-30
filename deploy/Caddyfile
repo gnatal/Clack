@@ -18,6 +18,11 @@
 	handle /hooks/* {
 		reverse_proxy clack:9300
 	}
+	# SAML sign-in (off unless CLACK_SSO_PROTOCOL=saml). The hub must listen on
+	# the Compose network: CLACK_SAML_BIND=0.0.0.0.
+	handle /saml/* {
+		reverse_proxy clack:9400
+	}
 	handle {
 		respond "This is a Clack server. Add it in the app as tls://{$CLACK_DOMAIN}:7200" 200
 	}

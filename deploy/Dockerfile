@@ -18,7 +18,7 @@ FROM alpine:${ALPINE_VERSION} AS build
 
 RUN apk add --no-cache \
         build-base cmake samurai pkgconf \
-        sqlite-dev libsodium-dev openssl-dev libpng-dev
+        sqlite-dev libsodium-dev openssl-dev libpng-dev libxml2-dev
 
 WORKDIR /src
 COPY . .
@@ -35,7 +35,7 @@ RUN cmake --preset linux-server -G Ninja \
 FROM alpine:${ALPINE_VERSION}
 
 RUN apk add --no-cache \
-        sqlite-libs libsodium libssl3 libcrypto3 libpng \
+        sqlite-libs libsodium libssl3 libcrypto3 libpng libxml2 \
  && addgroup -S -g 10001 clack \
  && adduser -S -D -H -u 10001 -G clack -s /sbin/nologin clack \
  && install -d -o clack -g clack -m 0700 /var/lib/clack /var/lib/clack-backups

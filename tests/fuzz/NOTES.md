@@ -20,6 +20,9 @@ Extracted code comments for `tests/fuzz/`, anchored by file and nearby symbol.
 - `__builtin_trap();` — Only validated profiles leave the decoder.
 - `static uint8_t out[PROTO_MAX_PACKET_BYTES];` — Whatever decodes must re-encode.
 
+## `fuzz_saml.c`
+- **File overview:** Fuzz target: SAML answers, twice per input. First as the hub checks them, where only the recorded Keycloak subject may ever come out. Then the claims alone, because a mutated answer would otherwise always stop at the signature. The input is also tried as a certificate file.
+
 ## `fuzz_scim.c`
 - **File overview:** Fuzz target: SCIM 2.0 requests through `hub_scim_route` on a real hub (in-memory database, temp blob and segment dirs, one seeded user), created on the first input and destroyed at exit. Hub state carries over between inputs, the same as on a live admin listener, so a crash can depend on earlier inputs: replay the whole corpus, not only the last input.
 - `#define FUZZ_SCIM_RAW_FLAG   0x80u` — Input format. First byte with bit 7 set: the rest is sent as raw HTTP bytes. These requests never carry the bearer token, so the response must be 400 or 401. Anything else is an auth bypass. Bit 7 clear: bits 0–2 pick the method and bits 3–5 the path (`fuzz_scim_path`). The rest of the input up to the first `\n` is the query string, and everything after it is the JSON body. The harness adds a valid `Authorization` header and `Content-Length`, so mutations reach the handlers instead of stopping at the token check.

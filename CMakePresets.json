@@ -44,6 +44,7 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "CLACK_SERVER_ONLY": "ON",
+        "CLACK_REQUIRE_SAML": "ON",
         "CLACK_STATIC": "ON",
         "CLACK_SANITIZE": "OFF"
       }
@@ -60,6 +61,7 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "CLACK_SERVER_ONLY": "ON",
+        "CLACK_REQUIRE_SAML": "ON",
         "CLACK_SANITIZE": "OFF"
       }
     },
@@ -177,6 +179,7 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "CLACK_SERVER_ONLY": "ON",
+        "CLACK_REQUIRE_SAML": "ON",
         "CLACK_SANITIZE": "OFF"
       }
     }

@@ -54,6 +54,14 @@ jwks_file = "/etc/clack/idp-jwks.json"
 allowed_domains = "example.com,example.org"
 auto_provision = true
 disable_passwords = false
+protocol = "saml"
+
+[saml]
+idp_url = "https://idp.example.com/saml/sso"
+certificate_file = "/etc/clack/idp-saml.pem"
+public_url = "https://chat.example.com/"
+bind = "127.0.0.1"
+port = 9401
 
 [scim]
 token_hash = "abababababababababababababababababababababababababababababababab"

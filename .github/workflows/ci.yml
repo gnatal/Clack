@@ -106,6 +106,7 @@ jobs:
             mingw-w64-ucrt-x86_64-opus
             mingw-w64-ucrt-x86_64-libpng
             mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-libxml2
       - name: Configure
         run: cmake --preset windows-debug
       - name: Build
@@ -274,6 +275,7 @@ jobs:
             mingw-w64-ucrt-x86_64-opus
             mingw-w64-ucrt-x86_64-libpng
             mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-libxml2
       - name: Install Inno Setup and WiX
         if: runner.os == 'Windows'
         shell: pwsh
@@ -317,7 +319,7 @@ jobs:
       - name: Build and package
         run: |
           dnf install -y cmake ninja-build gcc pkgconf-pkg-config rpm-build SDL3-devel SDL3_ttf-devel \
-            sqlite-devel libsodium-devel ffmpeg-free-devel opus-devel libpng-devel openssl-devel libsecret-devel pipewire-devel python3
+            sqlite-devel libsodium-devel ffmpeg-free-devel opus-devel libpng-devel openssl-devel libxml2-devel libsecret-devel pipewire-devel python3
           export CLACK_VERSION="${GITHUB_REF_NAME#v}"
           cmake -S . -B build/rpm -G Ninja -DCMAKE_BUILD_TYPE=Release -DCLACK_SANITIZE=OFF \
             -DCLACK_RELEASE_PUBKEYS="${{ vars.CLACK_RELEASE_PUBKEYS }}"

@@ -56,7 +56,7 @@ services:
       - /tmp:size=16m,mode=1777
 
   # --- Optional: Caddy obtains and renews the certificate ------------------
-  # Caddy serves a small page on 80/443 and forwards /hooks/*; it does not
+  # Caddy serves a small page on 80/443 and forwards /hooks/* and /saml/*; it does not
   # proxy chat traffic. clack_server terminates TLS 1.3 itself with Caddy's files.
 
   caddy-perms:

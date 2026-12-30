@@ -580,3 +580,5 @@ Extracted code comments for `tests/integration/`, anchored by file and nearby sy
 
 ## `test_sso_sign_in.c`
 - **File overview:** Browser sign-in through the app layer, a real hub and `tests/fake_idp.h`. The `on_open_url` hook plays the browser. Also covers an SSO-only hub, a wrong user name, a refused email domain, Cancel, and a hub without SSO.
+
+- `static void test_hub_with_saml(SDL_Renderer *renderer) {` — The same client flow against a SAML hub. `tests/fake_saml_idp.h` plays both the browser and the provider, and posts each answer twice: the second must fail.

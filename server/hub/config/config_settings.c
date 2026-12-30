@@ -63,11 +63,11 @@ const Setting CONFIG_SETTINGS[SET_COUNT] = {
     {SET_EXPORT_DIR, VALUE_STRING, "storage", "export_dir", "CLACK_EXPORT_DIR", "--export-dir", NULL,
      "Where Admin Console exports are written (default <db>-exports)"},
     {SET_SSO_ENABLED, VALUE_BOOL, "sso", "enabled", "CLACK_SSO_ENABLED", "--sso-enabled", NULL,
-     "OpenID Connect single sign-on (needs issuer, client_id, URLs, jwks)"},
+     "Single sign-on with the protocol below (default false)"},
     {SET_SSO_ISSUER, VALUE_STRING, "sso", "issuer", "CLACK_SSO_ISSUER", "--sso-issuer", NULL,
-     "The identity provider's issuer (must equal the ID token's iss)"},
+     "The identity provider's issuer or SAML entity ID (must match exactly)"},
     {SET_SSO_CLIENT_ID, VALUE_STRING, "sso", "client_id", "CLACK_SSO_CLIENT_ID", "--sso-client-id", NULL,
-     "This workspace's OIDC client id (a public client: no secret)"},
+     "This workspace's OIDC client id or SAML entity ID"},
     {SET_SSO_AUTHORIZE_URL, VALUE_STRING, "sso", "authorize_url", "CLACK_SSO_AUTHORIZE_URL", "--sso-authorize-url",
      NULL, "Authorization endpoint (https)"},
     {SET_SSO_TOKEN_URL, VALUE_STRING, "sso", "token_url", "CLACK_SSO_TOKEN_URL", "--sso-token-url", NULL,
@@ -80,6 +80,18 @@ const Setting CONFIG_SETTINGS[SET_COUNT] = {
      "--sso-auto-provision", NULL, "Create an account on a first SSO sign-in (default false: use SCIM)"},
     {SET_SSO_DISABLE_PASSWORDS, VALUE_BOOL, "sso", "disable_passwords", "CLACK_SSO_DISABLE_PASSWORDS",
      "--sso-disable-passwords", NULL, "Refuse password sign-in and sign-up (SSO only)"},
+    {SET_SSO_PROTOCOL, VALUE_STRING, "sso", "protocol", "CLACK_SSO_PROTOCOL", "--sso-protocol", NULL,
+     "oidc | saml (default oidc; saml needs the [saml] settings)"},
+    {SET_SAML_IDP_URL, VALUE_STRING, "saml", "idp_url", "CLACK_SAML_IDP_URL", "--saml-idp-url", NULL,
+     "The provider's sign-in URL (HTTP-Redirect binding, https)"},
+    {SET_SAML_CERTIFICATE, VALUE_STRING, "saml", "certificate_file", "CLACK_SAML_CERTIFICATE_FILE",
+     "--saml-certificate-file", NULL, "The provider's signing certificates, PEM (re-read when the file changes)"},
+    {SET_SAML_PUBLIC_URL, VALUE_STRING, "saml", "public_url", "CLACK_SAML_PUBLIC_URL", "--saml-public-url", NULL,
+     "Where browsers reach /saml/ on this hub, such as https://chat.example.com"},
+    {SET_SAML_BIND, VALUE_STRING, "saml", "bind", "CLACK_SAML_BIND", "--saml-bind", NULL,
+     "SAML listen address (default 127.0.0.1; put a TLS proxy in front)"},
+    {SET_SAML_PORT, VALUE_INTEGER, "saml", "port", "CLACK_SAML_PORT", "--saml-port", NULL,
+     "SAML port (default 9400; open only with protocol = \"saml\")"},
     {SET_SCIM_TOKEN_HASH, VALUE_STRING, "scim", "token_hash", "CLACK_SCIM_TOKEN_HASH", "--scim-token-hash", NULL,
      "Hash of the SCIM bearer token (from --scim-token); enables /scim/v2 on the admin listener"},
     {SET_WEBHOOKS_ENABLED, VALUE_BOOL, "webhooks", "enabled", "CLACK_WEBHOOKS_ENABLED", "--webhooks-enabled", NULL,
@@ -103,6 +115,7 @@ void server_config_defaults(ServerConfig *out) {
     c.port = CONFIG_DEFAULT_PORT;
     c.admin_port = CONFIG_DEFAULT_ADMIN_PORT;
     c.webhook_port = CONFIG_DEFAULT_WEBHOOK_PORT;
+    c.saml_port = CONFIG_DEFAULT_SAML_PORT;
     snprintf(c.db_path, sizeof(c.db_path), "%s", CONFIG_DEFAULT_DB_PATH);
     snprintf(c.blob_dir, sizeof(c.blob_dir), "%s", CONFIG_DEFAULT_BLOB_DIR);
     snprintf(c.seg_dir, sizeof(c.seg_dir), "%s", CONFIG_DEFAULT_SEG_DIR);
@@ -479,25 +492,16 @@ static bool config_store_scim_hash(StrSlice text, ServerConfig *c) {
     return true;
 }
 
-static bool config_store_part21_string(SettingId id, StrSlice s, ServerConfig *c) {
-    switch (id) {
-    case SET_EXPORT_DIR:        return config_copy_path(s, c->export_dir);
-    case SET_SSO_ISSUER:        return config_copy_bounded(s, c->sso.issuer, sizeof(c->sso.issuer));
-    case SET_SSO_CLIENT_ID:     return config_copy_bounded(s, c->sso.client_id, sizeof(c->sso.client_id));
-    case SET_SSO_AUTHORIZE_URL: return config_copy_bounded(s, c->sso.authorize_url, sizeof(c->sso.authorize_url));
-    case SET_SSO_TOKEN_URL:     return config_copy_bounded(s, c->sso.token_url, sizeof(c->sso.token_url));
-    case SET_SSO_JWKS:          return config_copy_path(s, c->sso.jwks_path);
-    case SET_SSO_DOMAINS:       return config_store_domains(s, &c->sso);
-    case SET_SCIM_TOKEN_HASH:   return config_store_scim_hash(s, c);
-    default:                    return false;
+static bool config_store_sso_protocol(StrSlice text, HubSsoConfig *sso) {
+    bool is_saml = str_equals(text, str_from_cstr("saml"));
+    if (!is_saml && !str_equals(text, str_from_cstr("oidc"))) {
+        return false;
     }
+    sso->protocol = is_saml ? HUB_SSO_SAML : HUB_SSO_OIDC;
+    return true;
 }
 
-static void config_set_flag(uint8_t *flags, uint8_t bit, bool is_on) {
-    *flags = is_on ? (uint8_t)(*flags | bit) : (uint8_t)(*flags & (uint8_t)~bit);
-}
-
-static bool config_store_public_url(StrSlice s, ServerConfig *c) {
+static bool config_store_base_url(StrSlice s, char *out, size_t cap) {
     while (s.len > 0 && s.ptr[s.len - 1u] == '/') {
         s.len--;
     }
@@ -510,7 +514,37 @@ static bool config_store_public_url(StrSlice s, ServerConfig *c) {
             return false;
         }
     }
-    return has_scheme && config_copy_bounded(s, c->webhook_public_url, sizeof(c->webhook_public_url));
+    return has_scheme && config_copy_bounded(s, out, cap);
+}
+
+static bool config_store_saml_string(SettingId id, StrSlice s, ServerConfig *c) {
+    HubSamlConfig *saml = &c->sso.saml;
+    switch (id) {
+    case SET_SAML_IDP_URL:     return config_copy_bounded(s, saml->idp_url, sizeof(saml->idp_url));
+    case SET_SAML_CERTIFICATE: return config_copy_path(s, saml->certificate_path);
+    case SET_SAML_PUBLIC_URL:  return config_store_base_url(s, saml->public_url, sizeof(saml->public_url));
+    case SET_SAML_BIND:        return config_copy_host(s, c->saml_host);
+    default:                   return false;
+    }
+}
+
+static bool config_store_part21_string(SettingId id, StrSlice s, ServerConfig *c) {
+    switch (id) {
+    case SET_EXPORT_DIR:        return config_copy_path(s, c->export_dir);
+    case SET_SSO_ISSUER:        return config_copy_bounded(s, c->sso.issuer, sizeof(c->sso.issuer));
+    case SET_SSO_CLIENT_ID:     return config_copy_bounded(s, c->sso.client_id, sizeof(c->sso.client_id));
+    case SET_SSO_AUTHORIZE_URL: return config_copy_bounded(s, c->sso.authorize_url, sizeof(c->sso.authorize_url));
+    case SET_SSO_TOKEN_URL:     return config_copy_bounded(s, c->sso.token_url, sizeof(c->sso.token_url));
+    case SET_SSO_JWKS:          return config_copy_path(s, c->sso.jwks_path);
+    case SET_SSO_DOMAINS:       return config_store_domains(s, &c->sso);
+    case SET_SSO_PROTOCOL:      return config_store_sso_protocol(s, &c->sso);
+    case SET_SCIM_TOKEN_HASH:   return config_store_scim_hash(s, c);
+    default:                    return false;
+    }
+}
+
+static void config_set_flag(uint8_t *flags, uint8_t bit, bool is_on) {
+    *flags = is_on ? (uint8_t)(*flags | bit) : (uint8_t)(*flags & (uint8_t)~bit);
 }
 
 static bool config_store_bool(SettingId id, bool b, ServerConfig *c) {
@@ -532,7 +566,8 @@ static bool config_store_string(SettingId id, StrSlice s, ServerConfig *c) {
     case SET_BIND: return config_copy_host(s, c->bind_host);
     case SET_ADMIN_BIND: return config_copy_host(s, c->admin_host);
     case SET_WEBHOOKS_BIND: return config_copy_host(s, c->webhook_host);
-    case SET_WEBHOOKS_PUBLIC_URL: return config_store_public_url(s, c);
+    case SET_WEBHOOKS_PUBLIC_URL:
+        return config_store_base_url(s, c->webhook_public_url, sizeof(c->webhook_public_url));
     case SET_TLS_CERT: return config_copy_path(s, c->live.tls_cert_path);
     case SET_TLS_KEY: return config_copy_path(s, c->live.tls_key_path);
     case SET_DB: return config_copy_path(s, c->db_path);
@@ -550,7 +585,12 @@ static bool config_store_string(SettingId id, StrSlice s, ServerConfig *c) {
     case SET_SSO_TOKEN_URL:
     case SET_SSO_JWKS:
     case SET_SSO_DOMAINS:
+    case SET_SSO_PROTOCOL:
     case SET_SCIM_TOKEN_HASH: return config_store_part21_string(id, s, c);
+    case SET_SAML_IDP_URL:
+    case SET_SAML_CERTIFICATE:
+    case SET_SAML_PUBLIC_URL:
+    case SET_SAML_BIND: return config_store_saml_string(id, s, c);
     case SET_WORKSPACE_NAME:
         if (!proto_workspace_name_is_valid(s)) {
             return false;
@@ -571,6 +611,7 @@ static bool config_store_integer(SettingId id, uint64_t n, ServerConfig *c) {
     case SET_WEBHOOKS_PORT:
         c->has_webhook_listener = true;
         return config_store_port(n, &c->webhook_port);
+    case SET_SAML_PORT: return config_store_port(n, &c->saml_port);
     case SET_MAX_SEG_BYTES:
         c->max_segment_bytes = n;
         return n >= 4096u && n <= 1024ull * 1024ull * 1024ull;

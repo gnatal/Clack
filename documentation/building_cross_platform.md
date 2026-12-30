@@ -35,7 +35,7 @@ brew install cmake ninja pkgconf sdl3 sdl3_ttf sqlite libsodium ffmpeg opus libp
 
 ```sh
 sudo apt install build-essential cmake ninja-build pkg-config \
-    libsdl3-dev libsdl3-ttf-dev libsqlite3-dev libsodium-dev libssl-dev libpng-dev \
+    libsdl3-dev libsdl3-ttf-dev libsqlite3-dev libsodium-dev libssl-dev libxml2-dev libpng-dev \
     libopus-dev libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
     libswresample-dev libsecret-1-dev libpipewire-0.3-dev \
     fonts-noto-core fonts-noto-color-emoji
@@ -48,14 +48,14 @@ SDL3_ttf from source first or use the AppImage.
 
 ```sh
 sudo pacman -S --needed base-devel cmake ninja pkgconf sdl3 sdl3_ttf sqlite \
-    libsodium openssl opus ffmpeg libpng libsecret libpipewire noto-fonts noto-fonts-emoji
+    libsodium openssl libxml2 opus ffmpeg libpng libsecret libpipewire noto-fonts noto-fonts-emoji
 ```
 
 ### Fedora 42+
 
 ```sh
 sudo dnf install gcc cmake ninja-build pkgconf-pkg-config SDL3-devel SDL3_ttf-devel \
-    sqlite-devel libsodium-devel openssl-devel libpng-devel opus-devel ffmpeg-free-devel \
+    sqlite-devel libsodium-devel openssl-devel libxml2-devel libpng-devel opus-devel ffmpeg-free-devel \
     libsecret-devel pipewire-devel google-noto-sans-fonts google-noto-color-emoji-fonts
 ```
 
@@ -69,7 +69,8 @@ pacman -S --needed git zip \
     mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja \
     mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-sdl3 mingw-w64-ucrt-x86_64-sdl3-ttf \
     mingw-w64-ucrt-x86_64-sqlite3 mingw-w64-ucrt-x86_64-libsodium \
-    mingw-w64-ucrt-x86_64-ffmpeg mingw-w64-ucrt-x86_64-opus mingw-w64-ucrt-x86_64-libpng mingw-w64-ucrt-x86_64-openssl
+    mingw-w64-ucrt-x86_64-ffmpeg mingw-w64-ucrt-x86_64-opus mingw-w64-ucrt-x86_64-libpng mingw-w64-ucrt-x86_64-openssl \
+    mingw-w64-ucrt-x86_64-libxml2
 ```
 
 Build from the same UCRT64 shell. To run `clack.exe` outside it, either add

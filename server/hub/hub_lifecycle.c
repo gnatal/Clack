@@ -120,6 +120,7 @@ static void hub_init_defaults(Hub *hub, const HubConfig *config) {
     hub->listen_fd_v6 = -1;
     hub->ops.admin.fd = -1;
     hub->apps.hooks.fd = -1;
+    hub->admin.saml_http.fd = -1;
     hub->call.udp_fd = -1;
     hub->call.udp_fd_v6 = -1;
     hub->wake_read_fd = -1;
@@ -180,6 +181,9 @@ static ErrCode hub_open_io(Hub *hub) {
     }
     if (err == ERR_OK) {
         err = hub_hooks_open(hub);
+    }
+    if (err == ERR_OK) {
+        err = hub_saml_open(hub);
     }
     if (err == ERR_OK) {
         err = hub_call_open_udp(hub);
@@ -255,6 +259,7 @@ void hub_destroy(Hub **hub_ptr) {
     hub_fed_shutdown(hub);
     hub_http_close(&hub->ops.admin);
     hub_http_close(&hub->apps.hooks);
+    hub_http_close(&hub->admin.saml_http);
     tls_context_destroy(&hub->tls_ctx);
     hub_close_fd(&hub->call.udp_fd);
     hub_close_fd(&hub->call.udp_fd_v6);

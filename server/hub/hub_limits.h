@@ -27,6 +27,14 @@
 #define HUB_HOOKS_MAX_CONNS        16u
 #define HUB_HOOKS_REQUEST_BYTES    32768u
 #define HUB_HOOKS_TIMEOUT_MS       5000ll
+#define HUB_SAML_MAX_CONNS         16u
+#define HUB_SAML_REQUEST_BYTES     131072u
+#define HUB_SAML_TIMEOUT_MS        10000ll
+#define HUB_SAML_MAX_LOGINS        512u
+#define HUB_SAML_LOGIN_TTL_MS      (5ll * 60 * 1000)
+#define HUB_SAML_CODE_TTL_MS       (60ll * 1000)
+#define HUB_SAML_VERIFY_BURST      30u
+#define HUB_SAML_VERIFY_PER_SECOND 10u
 #define HUB_MAX_COMMANDS           256u
 #define HUB_MAX_COMMANDS_PER_BOT   32u
 #define HUB_MAX_WEBHOOKS           256u

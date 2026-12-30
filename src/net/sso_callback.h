@@ -17,6 +17,8 @@ typedef enum {
 } SsoCallbackKind;
 
 SsoCallbackKind sso_callback_parse(StrSlice request, const char *state, char out_code[SSO_MAX_CODE_BYTES + 1]);
+bool sso_query_find(StrSlice query, const char *name, char *out, size_t cap);
+bool sso_query_find_wrapped(StrSlice query, const char *name, char *out, size_t cap);
 bool sso_query_append(char *out, size_t cap, const char *name, const char *value);
 
 ErrCode sso_listener_open(int *out_fd, uint16_t *out_port);

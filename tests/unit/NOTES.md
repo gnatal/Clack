@@ -1351,3 +1351,7 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 
 ## `test_sso_flow.c`
 - **File overview:** The browser sign-in flow against `tests/fake_idp.h`, which checks the PKCE verifier against the challenge as a provider would. Covers wrong `state`, refusals, timeouts, cancel, bad provider replies and unsafe URLs.
+
+## `test_saml_response.c`
+- **File overview:** SAML answers signed by `tests/saml_signer.h`, which writes canonical XML by hand and so checks libxml2's canonicalization independently. Covers algorithms, certificates, every claim, clocks, tampering, signature wrapping and hostile XML.
+- `static void test_real_keycloak_response(void) {` — A recorded answer from Keycloak 26 (a throwaway realm). Flipping bits in it must never change who signs in. Some flips are still accepted, for example in the ignored KeyInfo.

@@ -28,7 +28,7 @@ static int sso_hex_value(char c) {
     return -1;
 }
 
-static bool sso_percent_decode(StrSlice in, char *out, size_t cap) {
+static bool sso_percent_decode(StrSlice in, bool allows_line_breaks, char *out, size_t cap) {
     size_t written = 0;
     for (size_t i = 0; i < in.len; i++) {
         char c = in.ptr[i];
@@ -43,7 +43,9 @@ static bool sso_percent_decode(StrSlice in, char *out, size_t cap) {
             c = (char)(high * 16 + low);
             i += 2u;
         }
-        if ((unsigned char)c < 0x20u || (unsigned char)c > 0x7Eu || written + 1u >= cap) {
+        bool is_line_break = allows_line_breaks && (c == '\r' || c == '\n');
+        bool is_printable = (unsigned char)c >= 0x20u && (unsigned char)c <= 0x7Eu;
+        if ((!is_printable && !is_line_break) || written + 1u >= cap) {
             return false;
         }
         out[written++] = c;
@@ -52,7 +54,7 @@ static bool sso_percent_decode(StrSlice in, char *out, size_t cap) {
     return written > 0;
 }
 
-static bool sso_query_find(StrSlice query, const char *name, char *out, size_t cap) {
+static bool sso_query_read(StrSlice query, const char *name, bool allows_line_breaks, char *out, size_t cap) {
     size_t name_len = strlen(name);
     size_t pos = 0;
     uint32_t matches = 0;
@@ -64,12 +66,20 @@ static bool sso_query_find(StrSlice query, const char *name, char *out, size_t c
                         query.ptr[pos + name_len] == '=';
         if (is_named) {
             size_t value = pos + name_len + 1u;
-            is_valid = sso_percent_decode(str_make(query.ptr + value, end - value), out, cap);
+            is_valid = sso_percent_decode(str_make(query.ptr + value, end - value), allows_line_breaks, out, cap);
             matches++;
         }
         pos = end + 1u;
     }
     return matches == 1u && is_valid;
+}
+
+bool sso_query_find(StrSlice query, const char *name, char *out, size_t cap) {
+    return sso_query_read(query, name, false, out, cap);
+}
+
+bool sso_query_find_wrapped(StrSlice query, const char *name, char *out, size_t cap) {
+    return sso_query_read(query, name, true, out, cap);
 }
 
 static bool sso_state_matches(StrSlice query, const char *expected) {

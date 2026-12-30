@@ -85,6 +85,8 @@ The `name` in AUTH must be the account's own name. When the subject's account ha
 
 **Finding the provider.** A client that has never signed in does not know the hub's SSO settings. The hub therefore sends `WORKSPACE_INFO` before the `ERROR` whenever it refuses an SSO sign-in, or refuses a password because passwords are off. The client asks by sending AUTH with method SSO and the text `discover` as both nonce and token, which can never verify. This needs no new packet: clients already accept `WORKSPACE_INFO` before WELCOME.
 
+**SAML.** On a hub with `protocol = "saml"` the packets are the same. The addresses in `WORKSPACE_INFO` point to the hub's own `/saml/login` and `/saml/token`, and `id_token` is a one-time ticket (43 base64url characters) that the hub issued and kept together with the nonce. See [`enterprise_self_hosting.md`](enterprise_self_hosting.md#saml-20).
+
 ## 5. Admin Console (`PACKET_ADMIN = 0x3B`, client → hub)
 
 ```

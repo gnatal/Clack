@@ -331,6 +331,27 @@ static void test_part21_sections(void) {
     CHECK(toml("[scim]\ntoken_hash = \"not-hex\"\n", &c) == ERR_CONFIG);
 }
 
+static void test_saml_section(void) {
+    ServerConfig c;
+    CHECK(toml("[sso]\nenabled = true\n", &c) == ERR_OK);
+    CHECK(c.sso.protocol == HUB_SSO_OIDC && c.saml_port == CONFIG_DEFAULT_SAML_PORT);
+    const char *text = "[sso]\nprotocol = \"saml\"\n[saml]\nidp_url = \"https://idp.example.com/sso?t=1\"\n"
+                       "certificate_file = \"/etc/clack/idp.pem\"\npublic_url = \"https://chat.example.com//\"\n"
+                       "bind = \"127.0.0.1\"\nport = 9555\n";
+    CHECK(toml(text, &c) == ERR_OK);
+    CHECK(c.sso.protocol == HUB_SSO_SAML);
+    CHECK(strcmp(c.sso.saml.idp_url, "https://idp.example.com/sso?t=1") == 0);
+    CHECK(strcmp(c.sso.saml.certificate_path, "/etc/clack/idp.pem") == 0);
+    CHECK(strcmp(c.sso.saml.public_url, "https://chat.example.com") == 0);
+    HubConfig hub = {0};
+    server_config_to_hub(&c, &hub);
+    CHECK(hub.saml_port == 9555u && strcmp(hub.saml_host, "127.0.0.1") == 0);
+    CHECK(hub.sso.protocol == HUB_SSO_SAML);
+    CHECK(toml("[sso]\nprotocol = \"ldap\"\n", &c) == ERR_CONFIG);
+    CHECK(toml("[saml]\npublic_url = \"chat.example.com\"\n", &c) == ERR_CONFIG);
+    CHECK(toml("[saml]\nport = 70000\n", &c) == ERR_CONFIG);
+}
+
 int main(void) {
     RUN_TEST(test_defaults_are_safe);
     RUN_TEST(test_valid_file);
@@ -344,5 +365,6 @@ int main(void) {
     RUN_TEST(test_federation_peers);
     RUN_TEST(test_webhook_settings);
     RUN_TEST(test_part21_sections);
+    RUN_TEST(test_saml_section);
     return test_finish("server_config");
 }

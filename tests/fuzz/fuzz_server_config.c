@@ -47,7 +47,11 @@ static bool fuzz_config_is_sane(const ServerConfig *c) {
            fuzz_is_terminated(c->seg_dir, sizeof(c->seg_dir)) &&
            fuzz_is_terminated(c->workspace_name, sizeof(c->workspace_name)) &&
            fuzz_is_terminated(c->export_dir, sizeof(c->export_dir)) &&
-           fuzz_is_terminated(c->sso.jwks_path, sizeof(c->sso.jwks_path));
+           fuzz_is_terminated(c->sso.jwks_path, sizeof(c->sso.jwks_path)) &&
+           fuzz_is_terminated(c->sso.saml.idp_url, sizeof(c->sso.saml.idp_url)) &&
+           fuzz_is_terminated(c->sso.saml.certificate_path, sizeof(c->sso.saml.certificate_path)) &&
+           fuzz_is_terminated(c->sso.saml.public_url, sizeof(c->sso.saml.public_url)) &&
+           fuzz_is_terminated(c->saml_host, sizeof(c->saml_host));
 }
 
 static void fuzz_value_parsers(StrSlice input) {

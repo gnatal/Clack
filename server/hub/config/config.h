@@ -18,6 +18,7 @@
 #define CONFIG_DEFAULT_PORT       7200u
 #define CONFIG_DEFAULT_ADMIN_PORT 9200u
 #define CONFIG_DEFAULT_WEBHOOK_PORT 9300u
+#define CONFIG_DEFAULT_SAML_PORT  9400u
 #define CONFIG_DEFAULT_DB_PATH    "clack-server.db"
 #define CONFIG_DEFAULT_BLOB_DIR   "clack-server-blobs"
 #define CONFIG_DEFAULT_SEG_DIR    "clack-server-segments"
@@ -48,6 +49,8 @@ typedef struct {
     uint8_t compliance_flags;
     char export_dir[HUB_MAX_PATH_BYTES];
     HubSsoConfig sso;
+    char saml_host[CONFIG_MAX_HOST_BYTES + 1];
+    uint16_t saml_port;
     bool has_scim_token;
     uint8_t scim_token_hash[AUTH_SECRET_HASH_BYTES];
 } ServerConfig;

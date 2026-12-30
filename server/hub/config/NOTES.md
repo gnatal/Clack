@@ -49,7 +49,8 @@ Server configuration: the settings registry, the TOML parser, and merging file, 
 
 ## `config_settings.c`
 - `SET_WEBHOOKS_PORT` — Setting the port turns the listener on, like `[admin] port`.
-- `static bool config_store_public_url(StrSlice s, ServerConfig *c) {` — Only a base URL: it is pasted in front of a secret and shown to an admin.
+- `SET_SAML_PORT` — Does not turn anything on: the listener opens only with `[sso] protocol = "saml"`.
+- `static bool config_store_base_url(StrSlice s, char *out, size_t cap) {` — Only a base URL: paths and secrets are pasted behind it.
 - **File overview:** The settings registry (`CONFIG_SETTINGS`: one row per setting with its TOML section/key, CLACK_* variable, flag and help) and every value parser, validator and store. All three sources end in `config_apply_raw` / `config_store`, so a value is validated the same way wherever it came from.
 - `void server_config_defaults(ServerConfig *out) {` — Defaults
 - `c.live.registration = PROTO_REGISTRATION_INVITE_ONLY;` — Secure by default: a fresh server is not open to the whole internet.

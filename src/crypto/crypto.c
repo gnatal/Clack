@@ -206,15 +206,32 @@ void crypto_wipe(void *ptr, size_t len) {
     }
 }
 
-ErrCode crypto_base64url_encode(ByteSlice data, char *out, size_t cap) {
+static ErrCode crypto_encode_base64(ByteSlice data, int variant, char *out, size_t cap) {
     if (data.ptr == NULL || out == NULL || data.len > SIZE_MAX / 2u) {
         return ERR_INVALID_ARG;
     }
-    if (cap < sodium_base64_encoded_len(data.len, sodium_base64_VARIANT_URLSAFE_NO_PADDING)) {
+    if (cap < sodium_base64_encoded_len(data.len, variant)) {
         return ERR_BUFFER_TOO_SMALL;
     }
-    sodium_bin2base64(out, cap, data.ptr, data.len, sodium_base64_VARIANT_URLSAFE_NO_PADDING);
+    sodium_bin2base64(out, cap, data.ptr, data.len, variant);
     return ERR_OK;
+}
+
+ErrCode crypto_base64url_encode(ByteSlice data, char *out, size_t cap) {
+    return crypto_encode_base64(data, sodium_base64_VARIANT_URLSAFE_NO_PADDING, out, cap);
+}
+
+ErrCode crypto_base64_encode(ByteSlice data, char *out, size_t cap) {
+    return crypto_encode_base64(data, sodium_base64_VARIANT_ORIGINAL, out, cap);
+}
+
+ErrCode crypto_base64_decode(StrSlice text, uint8_t *out, size_t cap, size_t *out_len) {
+    if (text.ptr == NULL || out == NULL || out_len == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    const char *end = NULL;
+    int rc = sodium_base642bin(out, cap, text.ptr, text.len, " \t\r\n", out_len, &end, sodium_base64_VARIANT_ORIGINAL);
+    return (rc == 0 && end == text.ptr + text.len) ? ERR_OK : ERR_MALFORMED_PACKET;
 }
 
 void crypto_sha256(ByteSlice data, uint8_t out[CRYPTO_SHA256_BYTES]) {

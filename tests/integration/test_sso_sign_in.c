@@ -10,6 +10,9 @@
 #include "core/i18n.h"
 #include "crypto/crypto.h"
 #include "fake_idp.h"
+#ifdef CLACK_HAVE_SAML
+#include "fake_saml_idp.h"
+#endif
 #include "hub/hub.h"
 #include "test_tmpdir.h"
 #include "test_util.h"
@@ -36,6 +39,9 @@ typedef struct {
     FakeIdp *idp;
     uint32_t browser_opens;
     bool should_approve;
+#ifdef CLACK_HAVE_SAML
+    FakeSamlIdp *saml;
+#endif
 } Client;
 
 static void encode(const void *data, size_t len, char *out, size_t cap) {
@@ -76,12 +82,32 @@ static void write_jwks(const char *path, const uint8_t public_key[crypto_sign_PU
     }
 }
 
+#ifdef CLACK_HAVE_SAML
+static void write_text(const char *path, const char *text) {
+    FILE *f = fopen(path, "wb");
+    CHECK(f != NULL);
+    if (f != NULL) {
+        fputs(text, f);
+        fclose(f);
+    }
+}
+#endif
+
 static void *hub_main(void *arg) {
     (void)hub_run(arg);
     return NULL;
 }
 
-static void hub_open(LiveHub *lh, const uint8_t *public_key, uint16_t idp_port) {
+static void hub_start(LiveHub *lh, const HubConfig *cfg) {
+    CHECK(hub_create(cfg, &lh->hub) == ERR_OK);
+    if (lh->hub == NULL) {
+        exit(1);
+    }
+    CHECK(pthread_create(&lh->thread, NULL, hub_main, lh->hub) == 0);
+}
+
+static void hub_open(LiveHub *lh, const uint8_t *public_key, uint16_t idp_port, const HubSsoConfig *saml,
+                     uint16_t saml_port) {
     CHECK(test_tmp_make_dir("sso-hub", lh->dir));
     char db[TEST_TMP_PATH_BYTES + 32];
     char blobs[TEST_TMP_PATH_BYTES + 32];
@@ -106,12 +132,11 @@ static void hub_open(LiveHub *lh, const uint8_t *public_key, uint16_t idp_port) 
         int n = snprintf(sso->jwks_path, sizeof(sso->jwks_path), "%s/jwks.json", lh->dir);
         CHECK(n > 0 && (size_t)n < sizeof(sso->jwks_path));
         write_jwks(sso->jwks_path, public_key);
+    } else if (saml != NULL) {
+        cfg.sso = *saml;
+        cfg.saml_port = saml_port;
     }
-    CHECK(hub_create(&cfg, &lh->hub) == ERR_OK);
-    if (lh->hub == NULL) {
-        exit(1);
-    }
-    CHECK(pthread_create(&lh->thread, NULL, hub_main, lh->hub) == 0);
+    hub_start(lh, &cfg);
 }
 
 static void hub_close(LiveHub *lh) {
@@ -124,6 +149,12 @@ static void hub_close(LiveHub *lh) {
 static void on_open_url(StrSlice url, void *userdata) {
     Client *client = userdata;
     client->browser_opens++;
+#ifdef CLACK_HAVE_SAML
+    if (client->saml != NULL) {
+        saml_idp_browse(client->saml, url.ptr);
+        return;
+    }
+#endif
     CHECK(client->state->transport == NULL);
     CHECK(app_auth_is_busy(client->state));
     CHECK(url.len > 34u && memcmp(url.ptr, "https://idp.example.com/authorize?", 34) == 0);
@@ -244,7 +275,7 @@ static void test_hub_with_sso(SDL_Renderer *renderer) {
     FakeIdp idp;
     idp_start(&idp, reply_signed_token, &user);
     LiveHub lh = {0};
-    hub_open(&lh, public_key, idp.port);
+    hub_open(&lh, public_key, idp.port, NULL, 0);
     char first_dir[TEST_TMP_PATH_BYTES];
     char second_dir[TEST_TMP_PATH_BYTES];
     CHECK(test_tmp_make_dir("sso-a", first_dir) && test_tmp_make_dir("sso-b", second_dir));
@@ -268,7 +299,7 @@ static void test_hub_with_sso(SDL_Renderer *renderer) {
 
 static void test_hub_without_sso(SDL_Renderer *renderer) {
     LiveHub lh = {0};
-    hub_open(&lh, NULL, 0);
+    hub_open(&lh, NULL, 0, NULL, 0);
     char dir[TEST_TMP_PATH_BYTES];
     CHECK(test_tmp_make_dir("sso-c", dir));
     Client client = {0};
@@ -283,6 +314,136 @@ static void test_hub_without_sso(SDL_Renderer *renderer) {
     test_tmp_remove_dir(dir);
 }
 
+#ifdef CLACK_HAVE_SAML
+static void check_saml_refusals_before_account(Client *client, const Hub *hub, FakeSamlIdp *idp,
+                                               const SamlSigner *stranger) {
+    SamlSigner own = idp->signer;
+    idp->signer = *stranger;
+    submit(client, hub, AUTH_MODE_SSO, "ana");
+    pump_until_idle(client);
+    CHECK(client->state->conn_status == CONN_STATUS_SIGNED_OUT);
+    CHECK(strcmp(client->state->modal_error, TR("The sign-in was refused in the browser.")) == 0);
+    idp->signer = own;
+}
+
+static void check_saml_refusals(Client *client, const Hub *hub, FakeSamlIdp *idp) {
+    idp->doc.subject = "sub-outsider";
+    idp->doc.email = "eve@elsewhere.test";
+    submit(client, hub, AUTH_MODE_SSO, "eve");
+    pump_until_idle(client);
+    CHECK(client->state->conn_status == CONN_STATUS_SIGNED_OUT);
+    CHECK(strcmp(client->state->modal_error,
+                 TR("Your organization's account may not sign in to this server: ask your workspace admin.")) == 0);
+
+    idp->doc.email = "ana@example.com";
+    idp->doc.subject = "sub-ana";
+    submit(client, hub, AUTH_MODE_SSO, "somebody");
+    pump_until_idle(client);
+    CHECK(strcmp(client->state->modal_error,
+                 TR("Your organization's account has another user name on this server. Enter that one.")) == 0);
+
+    idp->doc.sign_assertion = false;
+    submit(client, hub, AUTH_MODE_SSO, "ana");
+    pump_until_idle(client);
+    CHECK(client->state->conn_status == CONN_STATUS_SIGNED_OUT);
+    CHECK(strcmp(client->state->modal_error, TR("The sign-in was refused in the browser.")) == 0);
+    CHECK(client->browser_opens == 3u);
+}
+
+static void check_saml_endpoints(const FakeSamlIdp *idp) {
+    static const char LOGIN[] = "/saml/login?response_type=code&client_id=https%3A%2F%2Fchat.example.com%2Fsaml"
+                                "&code_challenge_method=S256&code_challenge=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+                                "&state=st&nonce=nn&redirect_uri=";
+    static const char *const redirects[] = {
+        "http%3A%2F%2F127.0.0.1%3A5555%2Fcallback",      "https%3A%2F%2Fevil.example.com%2Fcallback",
+        "http%3A%2F%2F127.0.0.1%3A5555%2Fcallback%2F..", "http%3A%2F%2F127.0.0.1.evil.example%2Fcallback",
+        "http%3A%2F%2F127.0.0.1%3A99999%2Fcallback",     "http%3A%2F%2F127.0.0.1%3A%2Fcallback",
+        "http%3A%2F%2F127.0.0.1%3A5555%40evil.example%2Fcallback"};
+    char target[1024];
+    char reply[SAML_IDP_REPLY_BYTES];
+    for (size_t i = 0; i < sizeof(redirects) / sizeof(redirects[0]); i++) {
+        snprintf(target, sizeof(target), "%s%s", LOGIN, redirects[i]);
+        CHECK(saml_idp_request(idp->sp_port, "GET", target, "", reply) == ((i == 0) ? 303 : 400));
+    }
+    CHECK(saml_idp_request(idp->sp_port, "GET", "/saml/metadata", "", reply) == 200);
+    CHECK(strstr(reply, "/saml/acs") != NULL);
+    CHECK(saml_idp_request(idp->sp_port, "POST", "/saml/acs", "RelayState=_x&SAMLResponse=PGE%2BPC9hPg%3D%3D", reply) ==
+          400);
+    CHECK(saml_idp_request(idp->sp_port, "POST", "/saml/token", "grant_type=authorization_code&code=x", reply) == 400);
+    CHECK(saml_idp_request(idp->sp_port, "GET", "/saml/acs", "", reply) == 404);
+    CHECK(saml_idp_request(idp->sp_port, "GET", "/metrics", "", reply) == 404);
+    CHECK(saml_idp_request(idp->sp_port, "GET", "/saml/loginx?", "", reply) == 404);
+}
+
+static void check_bad_saml_config(const HubSsoConfig *good) {
+    char dir[TEST_TMP_PATH_BYTES];
+    CHECK(test_tmp_make_dir("saml-bad", dir));
+    for (int i = 0; i < 5; i++) {
+        HubConfig cfg = {.is_loopback_only = true, .db_path = ":memory:", .blob_dir = dir};
+        cfg.live.user_rate = (RateLimit){.burst = 400u, .per_second = 400u};
+        cfg.sso = *good;
+        switch (i) {
+        case 0: cfg.sso.issuer[0] = '\0'; break;
+        case 1: snprintf(cfg.sso.saml.idp_url, sizeof(cfg.sso.saml.idp_url), "http://idp.example.com/sso"); break;
+        case 2: snprintf(cfg.sso.saml.public_url, sizeof(cfg.sso.saml.public_url), "http://chat.example.com"); break;
+        case 3: snprintf(cfg.sso.saml.certificate_path, sizeof(cfg.sso.saml.certificate_path), "%s/none", dir); break;
+        default: cfg.sso.client_id[0] = '\0'; break;
+        }
+        Hub *hub = NULL;
+        CHECK(hub_create(&cfg, &hub) == ERR_CONFIG);
+        CHECK(hub == NULL);
+        hub_destroy(&hub);
+    }
+    test_tmp_remove_dir(dir);
+}
+
+static void test_hub_with_saml(SDL_Renderer *renderer) {
+    char dir[TEST_TMP_PATH_BYTES];
+    CHECK(test_tmp_make_dir("saml", dir));
+    FakeSamlIdp idp;
+    saml_idp_open(&idp);
+    SamlSigner stranger = {0};
+    signer_open(&stranger, EVP_RSA_gen(2048));
+    HubSsoConfig sso = {.is_enabled = true, .auto_provision = true, .protocol = HUB_SSO_SAML,
+                        .allowed_domains = {"example.com"}, .allowed_domain_count = 1u};
+    snprintf(sso.issuer, sizeof(sso.issuer), "%s", idp.doc.idp);
+    snprintf(sso.client_id, sizeof(sso.client_id), "%s", idp.doc.audience);
+    snprintf(sso.saml.idp_url, sizeof(sso.saml.idp_url), "https://idp.example.com/sso");
+    snprintf(sso.saml.public_url, sizeof(sso.saml.public_url), "http://127.0.0.1:%u", (unsigned)idp.sp_port);
+    int n = snprintf(sso.saml.certificate_path, sizeof(sso.saml.certificate_path), "%s/idp.pem", dir);
+    CHECK(n > 0 && (size_t)n < sizeof(sso.saml.certificate_path));
+    write_text(sso.saml.certificate_path, idp.signer.pem);
+    check_bad_saml_config(&sso);
+    LiveHub lh = {0};
+    hub_open(&lh, NULL, 0, &sso, idp.sp_port);
+    CHECK(hub_saml_port(lh.hub) == idp.sp_port);
+    check_saml_endpoints(&idp);
+
+    Client client = {.saml = &idp};
+    client_open(&client, renderer, NULL, dir);
+    client.saml = &idp;
+    check_saml_refusals_before_account(&client, lh.hub, &idp, &stranger);
+    submit(&client, lh.hub, AUTH_MODE_SSO, "ana");
+    pump_until_idle(&client);
+    CHECK(client.state->conn_status == CONN_STATUS_ONLINE);
+    CHECK(client.state->self_user_id != 0);
+    client_close(&client);
+
+    char second_dir[TEST_TMP_PATH_BYTES];
+    CHECK(test_tmp_make_dir("saml-b", second_dir));
+    Client second = {.saml = &idp};
+    client_open(&second, renderer, NULL, second_dir);
+    check_saml_refusals(&second, lh.hub, &idp);
+    client_close(&second);
+
+    hub_close(&lh);
+    signer_close(&stranger);
+    signer_close(&idp.signer);
+    test_tmp_remove_dir(second_dir);
+    test_tmp_remove_dir(dir);
+}
+#endif
+
 int main(void) {
     CHECK(crypto_init() == ERR_OK);
     CHECK(plat_net_init() == ERR_OK);
@@ -292,6 +453,9 @@ int main(void) {
     if (renderer != NULL) {
         test_hub_with_sso(renderer);
         test_hub_without_sso(renderer);
+#ifdef CLACK_HAVE_SAML
+        test_hub_with_saml(renderer);
+#endif
     }
     SDL_DestroyRenderer(renderer);
     SDL_DestroySurface(surface);

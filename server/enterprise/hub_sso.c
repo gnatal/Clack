@@ -10,6 +10,7 @@
 #include "features/auth/auth_api.h"
 #include "features/account/account_api.h"
 #include "enterprise/admin_api.h"
+#include "enterprise/sso_internal.h"
 #include "platform/plat_fs.h"
 #include "enterprise/db_admin.h"
 #include "features/account/db_users.h"
@@ -23,15 +24,15 @@ struct HubSso {
 };
 
 bool hub_sso_is_enabled(const Hub *hub) {
-    return hub->admin.sso != NULL && hub->admin.sso->jwks != NULL;
+    return hub->admin.sso != NULL;
 }
 
-static int64_t hub_sso_mtime(const char *path) {
+int64_t hub_sso_file_mtime(const char *path) {
     PlatStat st = {0};
     return (plat_stat(path, &st) == 0) ? (int64_t)st.st_mtime : -1;
 }
 
-static ErrCode hub_sso_read_file(const char *path, char **out, size_t *out_len) {
+ErrCode hub_sso_read_file(const char *path, char **out, size_t *out_len) {
     FILE *f = plat_fopen(path, "rb");
     if (f == NULL) {
         return ERR_IO;
@@ -67,12 +68,12 @@ static ErrCode hub_sso_load_jwks(HubSso *sso, const char *path) {
     }
     oidc_jwks_free(&sso->jwks);
     sso->jwks = fresh;
-    sso->jwks_mtime_s = hub_sso_mtime(path);
+    sso->jwks_mtime_s = hub_sso_file_mtime(path);
     LOG_INFO("sso: loaded %zu signing keys", oidc_jwks_count(fresh));
     return ERR_OK;
 }
 
-static bool hub_sso_url_is_valid(const char *url) {
+bool hub_sso_url_is_valid(const char *url) {
     StrSlice s = str_from_cstr(url);
     bool is_https = s.len > 8u && memcmp(url, "https://", 8) == 0;
     bool is_loopback = s.len > 17u && memcmp(url, "http://127.0.0.1", 16) == 0;
@@ -88,13 +89,21 @@ ErrCode hub_sso_init(Hub *hub) {
     if (!hub->config.sso.is_enabled) {
         return ERR_OK;
     }
-    if (!hub_sso_config_is_valid(&hub->config.sso)) {
+    bool is_saml = hub->config.sso.protocol == HUB_SSO_SAML;
+    if (!is_saml && !hub_sso_config_is_valid(&hub->config.sso)) {
         LOG_ERROR("sso: issuer, client_id, jwks_file and https authorize/token URLs are required");
         return ERR_CONFIG;
     }
     hub->admin.sso = calloc(1, sizeof(HubSso));
     if (hub->admin.sso == NULL) {
         return ERR_OUT_OF_MEMORY;
+    }
+    if (is_saml) {
+        ErrCode saml_err = hub_saml_init(hub);
+        if (saml_err != ERR_OK) {
+            hub_sso_free(hub);
+        }
+        return saml_err;
     }
     ErrCode err = hub_sso_load_jwks(hub->admin.sso, hub->config.sso.jwks_path);
     if (err != ERR_OK) {
@@ -109,6 +118,7 @@ void hub_sso_free(Hub *hub) {
     if (hub->admin.sso == NULL) {
         return;
     }
+    hub_saml_free(hub);
     oidc_jwks_free(&hub->admin.sso->jwks);
     crypto_wipe(hub->admin.sso, sizeof(*hub->admin.sso));
     free(hub->admin.sso);
@@ -145,9 +155,9 @@ static bool hub_sso_domain_allowed(const HubSsoConfig *c, const OidcClaims *clai
     return false;
 }
 
-static ErrCode hub_sso_verify(Hub *hub, const Packet *p, OidcClaims *out_claims) {
+static ErrCode hub_sso_verify_token(Hub *hub, const Packet *p, OidcClaims *out_claims) {
     HubSso *sso = hub->admin.sso;
-    if (hub_sso_mtime(hub->config.sso.jwks_path) != sso->jwks_mtime_s) {
+    if (hub_sso_file_mtime(hub->config.sso.jwks_path) != sso->jwks_mtime_s) {
         (void)hub_sso_load_jwks(sso, hub->config.sso.jwks_path);
     }
     char nonce[PROTO_MAX_SSO_NONCE_BYTES + 1];
@@ -175,6 +185,14 @@ static ErrCode hub_sso_verify(Hub *hub, const Packet *p, OidcClaims *out_claims)
         hub_sso_remember_nonce(sso, nonce);
     }
     return err;
+}
+
+static ErrCode hub_sso_verify(Hub *hub, const Packet *p, OidcClaims *out_claims) {
+    if (hub->config.sso.protocol == HUB_SSO_OIDC) {
+        return hub_sso_verify_token(hub, p, out_claims);
+    }
+    ErrCode err = hub_saml_take_ticket(hub, p->data.auth.id_token, p->data.auth.sso_nonce, out_claims);
+    return (err == ERR_OK && !hub_sso_domain_allowed(&hub->config.sso, out_claims)) ? ERR_FORBIDDEN : err;
 }
 
 ErrCode hub_provision_external_account(Hub *hub, StrSlice name, StrSlice subject, AuditAction action,

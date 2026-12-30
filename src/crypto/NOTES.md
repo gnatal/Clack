@@ -78,6 +78,7 @@ Extracted code comments for `src/crypto/`, anchored by file and nearby symbol.
 - `bool crypto_bytes_equal(const uint8_t *a, const uint8_t *b, size_t len);` — Constant-time comparison (no early exit that would leak timing).
 - `void crypto_wipe(void *ptr, size_t len);` — Zeroes memory in a way the compiler may not optimise away.
 - `ErrCode crypto_base64url_encode(ByteSlice data, char *out, size_t cap);` — Without padding, NUL-terminated.
+- `ErrCode crypto_base64_decode(StrSlice text, uint8_t *out, size_t cap, size_t *out_len);` — Standard alphabet with padding. Line breaks and spaces are skipped, because XML signatures and SAML forms wrap their base64.
 - `#define CRYPTO_SHA256_BYTES 32u` — --- SHA-256 (Part 3: content addressing of attachments) ------------------ Blobs are named by their SHA-256 digest on the hub and in the client cache, so a file's identity never depends on a name chosen by the sender.
 - `typedef struct CryptoSha256 CryptoSha256;` — Incremental hashing for data that arrives in chunks.
 - `void crypto_sha256_final(CryptoSha256 *state, uint8_t out[CRYPTO_SHA256_BYTES]);` — Writes the digest; the state must not be updated afterwards.

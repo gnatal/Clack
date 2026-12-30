@@ -129,6 +129,24 @@ void hub_http_respond(HubHttpConn *c, int status, const char *reason, const char
     c->is_responding = true;
 }
 
+void hub_http_redirect(HubHttpConn *c, const char *location) {
+    if (str_has_control_chars(str_from_cstr(location), false)) {
+        hub_http_conn_close(c);
+        return;
+    }
+    int n = snprintf(c->response, sizeof(c->response),
+                     "HTTP/1.1 303 See Other\r\nLocation: %s\r\nContent-Length: 0\r\n"
+                     "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n",
+                     location);
+    if (n < 0 || (size_t)n >= sizeof(c->response)) {
+        hub_http_conn_close(c);
+        return;
+    }
+    c->response_len = (size_t)n;
+    c->response_sent = 0;
+    c->is_responding = true;
+}
+
 void hub_http_respond_text(HubHttpConn *c, int status, const char *reason, const char *text) {
     hub_http_respond(c, status, reason, "text/plain; charset=utf-8", text, strlen(text));
 }

@@ -121,6 +121,22 @@ else()
     find_package(OpenSSL QUIET)
 endif()
 
+# libxml2: XML parsing and canonicalization for SAML sign-in on the hub.
+# Without it (or without OpenSSL) the hub builds, but refuses protocol = "saml".
+option(CLACK_WITH_SAML "SAML 2.0 sign-in on the hub (needs libxml2 and OpenSSL)" ON)
+option(CLACK_REQUIRE_SAML "Fail the build when libxml2 or OpenSSL is missing" OFF)
+set(CLACK_SAML OFF)
+if(CLACK_WITH_SAML AND NOT CLACK_CLIENT_ONLY)
+    pkg_check_modules(LIBXML2 IMPORTED_TARGET libxml-2.0>=2.9.0)
+    if(LIBXML2_FOUND AND OpenSSL_FOUND)
+        set(CLACK_SAML ON)
+    elseif(CLACK_REQUIRE_SAML)
+        message(FATAL_ERROR "libxml2 or OpenSSL not found (CLACK_REQUIRE_SAML=ON)")
+    else()
+        message(STATUS "libxml2 or OpenSSL not found: clack_server builds without SAML sign-in")
+    endif()
+endif()
+
 # ---------------------------------------------------------------------------
 # Libraries (one per module, mirroring the dependency rules in CLAUDE.md §2)
 # ---------------------------------------------------------------------------
@@ -225,6 +241,20 @@ function(clack_server_fuzz_tests)
     add_test(NAME fuzz_scim_replay        COMMAND fuzz_scim_replay        ${CMAKE_SOURCE_DIR}/tests/fixtures/scim)
     add_test(NAME fuzz_segment_log_replay COMMAND fuzz_segment_log_replay ${CMAKE_SOURCE_DIR}/tests/fixtures/segment_log)
     set_tests_properties(fuzz_scim_replay fuzz_segment_log_replay PROPERTIES TIMEOUT 300)
+endfunction()
+
+function(clack_saml_tests)
+    if(NOT CLACK_SAML)
+        return()
+    endif()
+    add_executable(test_saml_response tests/unit/test_saml_response.c)
+    target_include_directories(test_saml_response PRIVATE tests)
+    target_link_libraries(test_saml_response PRIVATE clack_hub PkgConfig::LIBXML2 OpenSSL::Crypto)
+    target_compile_definitions(test_saml_response PRIVATE CLACK_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures")
+    clack_strict(test_saml_response)
+    add_test(NAME test_saml_response COMMAND test_saml_response)
+    clack_fuzz(fuzz_saml tests/fuzz/fuzz_saml.c clack_hub PkgConfig::LIBXML2)
+    add_test(NAME fuzz_saml_replay COMMAND fuzz_saml_replay ${CMAKE_SOURCE_DIR}/tests/fixtures/saml)
 endfunction()
 
 add_library(clack_core STATIC
@@ -523,6 +553,15 @@ endif()
 # Hub server (Part 2). Uses core, crypto, net and SQLite; never the UI.
 # ---------------------------------------------------------------------------
 if(NOT CLACK_CLIENT_ONLY)
+    if(CLACK_SAML)
+        set(CLACK_SAML_SRC
+            server/enterprise/saml/saml_response.c
+            server/enterprise/saml/saml_claims.c
+            server/enterprise/saml/saml_signature.c
+            server/enterprise/saml/saml_xml.c)
+    else()
+        set(CLACK_SAML_SRC server/enterprise/saml/saml_response_none.c)
+    endif()
     add_library(clack_hub STATIC
         server/hub/rate_limit.c
         server/storage/segment_log.c
@@ -571,6 +610,9 @@ if(NOT CLACK_CLIENT_ONLY)
         server/enterprise/hub_admin_ops.c
         server/enterprise/hub_moderation.c
         server/enterprise/hub_sso.c
+        server/enterprise/hub_saml.c
+        server/enterprise/saml/saml_request.c
+        ${CLACK_SAML_SRC}
         server/enterprise/hub_export.c
         server/enterprise/hub_scim.c
         server/export/export.c
@@ -603,6 +645,9 @@ if(NOT CLACK_CLIENT_ONLY)
     target_include_directories(clack_hub PUBLIC server)
     target_link_libraries(clack_hub PUBLIC clack_core clack_crypto clack_net clack_avatar clack_platform
         PRIVATE SQLite3::SQLite3)
+    if(CLACK_SAML)
+        target_link_libraries(clack_hub PRIVATE PkgConfig::LIBXML2 OpenSSL::Crypto)
+    endif()
     clack_strict(clack_hub)
 
     add_executable(clack_server server/main.c)
@@ -670,6 +715,7 @@ if(CLACK_SERVER_ONLY)
     clack_poller_tests()
     clack_windows_server_tests()
     clack_server_fuzz_tests()
+    clack_saml_tests()
     return()
 endif()
 
@@ -860,6 +906,10 @@ foreach(app_test ${CLACK_APP_TESTS})
 endforeach()
 if(TARGET test_sso_sign_in)
     target_link_libraries(test_sso_sign_in PRIVATE clack_hub PkgConfig::SODIUM)
+    if(CLACK_SAML)
+        target_link_libraries(test_sso_sign_in PRIVATE OpenSSL::Crypto)
+        target_compile_definitions(test_sso_sign_in PRIVATE CLACK_HAVE_SAML=1)
+    endif()
     set_tests_properties(test_sso_sign_in PROPERTIES TIMEOUT 90)
 endif()
 if(TARGET test_huddle_calls)
@@ -1058,4 +1108,5 @@ add_test(NAME fuzz_theme_json_replay COMMAND fuzz_theme_json_replay ${CMAKE_SOUR
 set_tests_properties(fuzz_media_replay PROPERTIES TIMEOUT 300)
 if(NOT CLACK_CLIENT_ONLY)
     clack_server_fuzz_tests()
+    clack_saml_tests()
 endif()
