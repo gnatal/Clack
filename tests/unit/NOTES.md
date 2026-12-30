@@ -1348,3 +1348,6 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 
 ## `test_screen_frame.c`
 - **File overview:** Captured frames with wrong sizes, strides, lengths and crops are refused; good ones keep their shape and colors.
+
+## `test_sso_flow.c`
+- **File overview:** The browser sign-in flow against `tests/fake_idp.h`, which checks the PKCE verifier against the challenge as a provider would. Covers wrong `state`, refusals, timeouts, cancel, bad provider replies and unsafe URLs.

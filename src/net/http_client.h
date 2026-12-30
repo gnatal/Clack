@@ -35,5 +35,6 @@ typedef struct {
 } HttpGetOptions;
 
 ErrCode http_get(StrSlice url, const HttpGetOptions *opts, HttpSinkFn sink, void *sink_ctx);
+ErrCode http_post_form(StrSlice url, StrSlice form, const HttpGetOptions *opts, HttpSinkFn sink, void *sink_ctx);
 
 #endif

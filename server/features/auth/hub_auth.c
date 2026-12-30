@@ -413,6 +413,7 @@ ErrCode hub_handle_auth(Hub *hub, HubConn *conn, const Packet *p) {
     bool is_password = p->data.auth.method == PROTO_AUTH_LOGIN || p->data.auth.method == PROTO_AUTH_REGISTER ||
                        p->data.auth.method == PROTO_AUTH_RESET;
     if (is_password && hub_sso_is_enabled(hub) && hub->config.sso.disable_passwords) {
+        hub_send_workspace_info(hub, conn);
         hub_refuse(hub, conn, ERR_FORBIDDEN);
         return ERR_OK;
     }
@@ -434,6 +435,9 @@ ErrCode hub_handle_auth(Hub *hub, HubConn *conn, const Packet *p) {
         break;
     }
     if (err != ERR_OK) {
+        if (p->data.auth.method == PROTO_AUTH_SSO) {
+            hub_send_workspace_info(hub, conn);
+        }
         hub_refuse(hub, conn, err);
     }
     return ERR_OK;

@@ -351,6 +351,8 @@ add_library(clack_net STATIC
     src/net/transfer.c
     src/net/jitter.c
     src/net/http_client.c
+    src/net/sso_flow.c
+    src/net/sso_callback.c
     src/net/updater.c
     src/net/push_payload.c
     src/net/unfurl.c
@@ -697,6 +699,7 @@ add_executable(clack
     src/ui/app/messaging/app_media.c
     src/ui/app/messaging/app_emoji.c
     src/ui/app/account/app_auth.c
+    src/ui/app/account/app_sso.c
     src/ui/app/account/app_profile.c
     src/ui/app/account/app_avatar_crop.c
     src/ui/app/calls/app_call.c
@@ -841,7 +844,7 @@ clack_test(test_sender_keys tests/unit/test_sender_keys.c clack_crypto)
 # The app layer is not a library: reuse the client's own objects, minus the entry point.
 set(CLACK_APP_TESTS test_dm_replay test_auth_refused test_key_change test_moderation_warning test_cache_rollback test_attachment_errors test_reminder_restore test_unreads_view test_plain_client test_clicks test_canvas_sync)
 if(NOT WIN32 AND NOT CLACK_CLIENT_ONLY)
-    list(APPEND CLACK_APP_TESTS test_huddle_calls)
+    list(APPEND CLACK_APP_TESTS test_huddle_calls test_sso_sign_in)
 endif()
 foreach(app_test ${CLACK_APP_TESTS})
     clack_test(${app_test} tests/integration/${app_test}.c
@@ -855,6 +858,10 @@ foreach(app_test ${CLACK_APP_TESTS})
         target_link_libraries(${app_test} PRIVATE shell32 advapi32 ole32 gdi32 user32)
     endif()
 endforeach()
+if(TARGET test_sso_sign_in)
+    target_link_libraries(test_sso_sign_in PRIVATE clack_hub PkgConfig::SODIUM)
+    set_tests_properties(test_sso_sign_in PROPERTIES TIMEOUT 90)
+endif()
 if(TARGET test_huddle_calls)
     target_link_libraries(test_huddle_calls PRIVATE clack_hub)
     set_tests_properties(test_huddle_calls PROPERTIES TIMEOUT 60)
@@ -878,6 +885,7 @@ clack_test(test_virtual_list   tests/unit/test_virtual_list.c   clack_ui_logic)
 clack_test(test_rich_text      tests/unit/test_rich_text.c      clack_ui_logic)
 clack_test(test_syntax_hl      tests/unit/test_syntax_hl.c      clack_ui_logic)
 clack_test(test_unfurl         tests/unit/test_unfurl.c         clack_net)
+clack_test(test_sso_flow       tests/unit/test_sso_flow.c       clack_net clack_crypto)
 clack_test(test_atlas_cache    tests/unit/test_atlas_cache.c    clack_ui_logic)
 clack_test(test_permalink      tests/unit/test_permalink.c      clack_ui_logic)
 clack_test(test_unread_divider tests/unit/test_unread_divider.c clack_ui_logic)

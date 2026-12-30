@@ -290,6 +290,7 @@ Roles, admin operations, moderation, SCIM, SSO, federation, audit log and admin 
 - `err = sdb_insert_user(hub->db, name, unusable, NULL, now, &id);` — No password: SSO only.
 - `hub_accept_with_password(hub, conn, index);` — Multi-factor is the provider's job.
 - `return err;` — A refusal is sent by hub_handle_auth.
+- `if (hub_find_user_by_name(hub, p->data.auth.name) != index) {` — Session tokens are checked against the account name, so a sign-in under another name would work once and fail on the next connection.
 
 ## `moderation_api.h`
 - `ErrCode hub_handle_report_message(Hub *hub, HubConn *conn, const Packet *packet);` — --- Moderation, bans, posting, barriers, retention (hub_moderation.c, Part 21) ---

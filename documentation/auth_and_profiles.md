@@ -43,6 +43,9 @@ hub, and how profile pictures are cached. Wire formats are in
   (`src/ui/components/dialogs/welcome.c`): a presentation panel and a card with the
   server, user name and password, a **Forgot password?** link and a
   **Create an account** link. Nothing of the chat UI is built behind it.
+* **Use single sign-on** signs in through the web browser, on servers set up
+  for it (`src/ui/app/account/app_sso.c`, `src/net/sso_flow.c`); see
+  `documentation/enterprise_self_hosting.md`, section 8.
 * The account that last signed in is remembered in `last-account` in the
   user data directory (`src/ui/model/settings/account_file.c`): the user name and
   `host:port` on two lines. Neither is secret; the token stays in the

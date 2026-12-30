@@ -103,13 +103,17 @@ static void app_auth_remember_account(const AppState *state) {
     }
 }
 
-static ErrCode app_auth_connect(AppState *state, NetCredentials *creds) {
+ErrCode app_auth_connect(AppState *state, NetCredentials *creds) {
     transport_stop(&state->transport);
     state->account.is_hub_key_changed = false;
     snprintf(creds->user_name, sizeof(creds->user_name), "%s", state->config.user_name);
     creds->has_pinned_identity = state->account.has_hub_identity;
     memcpy(creds->pinned_identity, state->account.hub_identity, sizeof(creds->pinned_identity));
     state->account.last_method = creds->method;
+    state->account.is_sso_probe = net_credentials_are_sso_probe(creds);
+    if (state->account.is_sso_probe) {
+        state->workspace = (AppWorkspaceInfo){0};
+    }
     ErrCode err = transport_start(creds, state->wake_fn, state->wake_userdata, &state->transport);
     net_credentials_wipe(creds);
     if (err != ERR_OK) {
@@ -130,6 +134,7 @@ static const AuthField AUTH_FIELDS_REGISTER[] = {AUTH_FIELD_SERVER, AUTH_FIELD_N
                                                  AUTH_FIELD_CONFIRM, AUTH_FIELD_INVITE};
 static const AuthField AUTH_FIELDS_RESET[] = {AUTH_FIELD_SERVER, AUTH_FIELD_NAME, AUTH_FIELD_RESET_CODE,
                                               AUTH_FIELD_NEW_PASSWORD, AUTH_FIELD_CONFIRM};
+static const AuthField AUTH_FIELDS_SSO[] = {AUTH_FIELD_SERVER, AUTH_FIELD_NAME};
 static const AuthField AUTH_FIELDS_TOTP[] = {AUTH_FIELD_SERVER, AUTH_FIELD_NAME, AUTH_FIELD_TOTP_CODE};
 
 uint32_t app_auth_field_count(const AppState *state) {
@@ -137,6 +142,7 @@ uint32_t app_auth_field_count(const AppState *state) {
     case AUTH_MODE_SIGN_IN:  return (uint32_t)(sizeof(AUTH_FIELDS_SIGN_IN) / sizeof(AUTH_FIELDS_SIGN_IN[0]));
     case AUTH_MODE_REGISTER: return (uint32_t)(sizeof(AUTH_FIELDS_REGISTER) / sizeof(AUTH_FIELDS_REGISTER[0]));
     case AUTH_MODE_RESET:    return (uint32_t)(sizeof(AUTH_FIELDS_RESET) / sizeof(AUTH_FIELDS_RESET[0]));
+    case AUTH_MODE_SSO:      return (uint32_t)(sizeof(AUTH_FIELDS_SSO) / sizeof(AUTH_FIELDS_SSO[0]));
     case AUTH_MODE_TOTP:     return (uint32_t)(sizeof(AUTH_FIELDS_TOTP) / sizeof(AUTH_FIELDS_TOTP[0]));
     }
     return 0;
@@ -150,9 +156,14 @@ AuthField app_auth_field_kind(const AppState *state, uint32_t index) {
     case AUTH_MODE_SIGN_IN:  return AUTH_FIELDS_SIGN_IN[index];
     case AUTH_MODE_REGISTER: return AUTH_FIELDS_REGISTER[index];
     case AUTH_MODE_RESET:    return AUTH_FIELDS_RESET[index];
+    case AUTH_MODE_SSO:      return AUTH_FIELDS_SSO[index];
     case AUTH_MODE_TOTP:     return AUTH_FIELDS_TOTP[index];
     }
     return AUTH_FIELD_SERVER;
+}
+
+static uint32_t app_auth_first_focus(const AppState *state) {
+    return (app_auth_field_count(state) > 2u) ? 2u : 1u;
 }
 
 static InputEdit *app_auth_field(AppState *state, AuthField kind) {
@@ -191,7 +202,7 @@ static void app_auth_prefill(AppState *state) {
     }
     input_edit_insert(&state->modal_inputs[0], str_from_cstr(server));
     input_edit_insert(&state->modal_inputs[1], str_from_cstr(state->config.user_name));
-    state->modal_focus = (state->config.user_name[0] == '\0') ? 1u : 2u;
+    state->modal_focus = (state->config.user_name[0] == '\0') ? 1u : app_auth_first_focus(state);
 }
 
 void app_auth_open_welcome(AppState *state, const char *message) {
@@ -226,12 +237,21 @@ static ErrCode app_auth_start_stdin(AppState *state) {
     return err;
 }
 
+static AuthMode app_auth_mode_for(NetAuthMethod method) {
+    switch (method) {
+    case NET_AUTH_REGISTER: return AUTH_MODE_REGISTER;
+    case NET_AUTH_RESET:    return AUTH_MODE_RESET;
+    case NET_AUTH_SSO:      return AUTH_MODE_SSO;
+    case NET_AUTH_TOKEN:
+    case NET_AUTH_LOGIN:    return AUTH_MODE_SIGN_IN;
+    }
+    return AUTH_MODE_SIGN_IN;
+}
+
 ErrCode app_auth_start(AppState *state, NetCredentials *creds) {
     if (creds != NULL) {
         state->modal = MODAL_SIGN_IN;
-        state->auth_mode = (creds->method == NET_AUTH_REGISTER) ? AUTH_MODE_REGISTER
-                           : (creds->method == NET_AUTH_RESET)  ? AUTH_MODE_RESET
-                                                                : AUTH_MODE_SIGN_IN;
+        state->auth_mode = app_auth_mode_for(creds->method);
         app_auth_prefill(state);
         InputEdit *invite = app_auth_field(state, AUTH_FIELD_INVITE);
         if (invite != NULL && creds->has_invite) {
@@ -252,15 +272,17 @@ ErrCode app_auth_start(AppState *state, NetCredentials *creds) {
 }
 
 void app_auth_shutdown(AppState *state) {
+    sso_flow_stop(&state->account.sso_flow);
     crypto_wipe(&state->account, sizeof(state->account));
 }
 
 bool app_auth_is_busy(const AppState *state) {
+    if (state->account.sso_flow != NULL) {
+        return true;
+    }
     return state->transport != NULL && (state->conn_status == CONN_STATUS_CONNECTING ||
                                          state->conn_status == CONN_STATUS_AUTHENTICATING);
 }
-
-static void app_auth_back_to_form(AppState *state, const char *message);
 
 void app_auth_set_mode(AppState *state, AuthMode mode) {
     if (state->auth_mode == AUTH_MODE_TOTP && mode != AUTH_MODE_TOTP) {
@@ -274,7 +296,7 @@ void app_auth_set_mode(AppState *state, AuthMode mode) {
     state->auth_mode = mode;
     app_auth_wipe_secrets(state);
     state->modal_error[0] = '\0';
-    state->modal_focus = (input_edit_trimmed(&state->modal_inputs[1]).len == 0) ? 1u : 2u;
+    state->modal_focus = (input_edit_trimmed(&state->modal_inputs[1]).len == 0) ? 1u : app_auth_first_focus(state);
     state->needs_redraw = true;
 }
 
@@ -385,12 +407,16 @@ static bool app_auth_is_same_account(const AppState *state, const AppConfig *nex
 }
 
 static bool app_auth_read_form(AppState *state, AppConfig *next, NetCredentials *creds) {
-    if (!app_auth_read_account(state, next, creds) || !app_auth_read_password(state, creds)) {
+    if (!app_auth_read_account(state, next, creds)) {
+        return false;
+    }
+    if (state->auth_mode != AUTH_MODE_SSO && !app_auth_read_password(state, creds)) {
         return false;
     }
     switch (state->auth_mode) {
     case AUTH_MODE_SIGN_IN:  creds->method = NET_AUTH_LOGIN; break;
     case AUTH_MODE_REGISTER: creds->method = NET_AUTH_REGISTER; break;
+    case AUTH_MODE_SSO:      net_credentials_set_sso_probe(creds); break;
     case AUTH_MODE_RESET:
         creds->method = NET_AUTH_RESET;
         if (!app_auth_read_reset_code(state, creds)) {
@@ -429,10 +455,11 @@ static void app_auth_open_other(AppState *state, AppConfig *next, NetCredentials
     app_switch_account(state, next, creds);
 }
 
-static void app_auth_back_to_form(AppState *state, const char *message) {
+void app_auth_back_to_form(AppState *state, const char *message) {
     char message_copy[sizeof(state->modal_error)];
     snprintf(message_copy, sizeof(message_copy), "%s", message);
     transport_stop(&state->transport);
+    sso_flow_stop(&state->account.sso_flow);
     AuthMode mode = state->auth_mode;
     InputEdit server = state->modal_inputs[0];
     InputEdit name = state->modal_inputs[1];
@@ -455,7 +482,7 @@ static void app_auth_back_to_form(AppState *state, const char *message) {
     state->auth_mode = mode;
     state->conn_status = CONN_STATUS_SIGNED_OUT;
     snprintf(state->modal_error, sizeof(state->modal_error), "%s", message_copy);
-    state->modal_focus = 2;
+    state->modal_focus = app_auth_first_focus(state);
     state->needs_redraw = true;
 }
 
@@ -483,7 +510,7 @@ void app_auth_submit(AppState *state) {
     app_auth_wipe_fields(state, true);
     if (!is_ok) {
         net_credentials_wipe(&creds);
-        state->modal_focus = 2;
+        state->modal_focus = app_auth_first_focus(state);
         return;
     }
     if (!app_auth_is_same_account(state, &next)) {
@@ -497,7 +524,7 @@ void app_auth_submit(AppState *state) {
         app_auth_open_other(state, &next, &creds);
         return;
     }
-    state->modal_focus = 2;
+    state->modal_focus = app_auth_first_focus(state);
     ErrCode err = app_auth_connect(state, &creds);
     if (err != ERR_OK) {
         state->conn_status = CONN_STATUS_SIGNED_OUT;
@@ -551,6 +578,10 @@ void app_auth_on_welcome(AppState *state, const NetEvent *evt) {
     state->auth_mode = AUTH_MODE_SIGN_IN;
 }
 
+static bool app_auth_is_password_method(NetAuthMethod method) {
+    return method == NET_AUTH_LOGIN || method == NET_AUTH_REGISTER || method == NET_AUTH_RESET;
+}
+
 static const char *app_auth_refusal_text(const AppState *state, ErrCode code) {
     switch (code) {
     case ERR_AUTH_FAILED:
@@ -563,6 +594,17 @@ static const char *app_auth_refusal_text(const AppState *state, ErrCode code) {
         }
         return TR("Sign-in refused.");
     case ERR_SESSION_EXPIRED: return TR("Your session expired. Sign in again.");
+    case ERR_FORBIDDEN:
+        if (state->account.last_method == NET_AUTH_SSO) {
+            return TR("Your organization's account may not sign in to this server: ask your workspace admin.");
+        }
+        return app_auth_is_password_method(state->account.last_method)
+                   ? TR("This server only accepts single sign-on.")
+                   : NULL;
+    case ERR_NOT_FOUND:
+        return (state->account.last_method == NET_AUTH_SSO)
+                   ? TR("Your organization's account has another user name on this server. Enter that one.")
+                   : NULL;
     case ERR_ACCOUNT_DISABLED: return TR("A workspace admin deactivated this account.");
     case ERR_NAME_TAKEN:      return TR("This name is already taken. Pick another, or sign in.");
     case ERR_RATE_LIMITED:    return TR("Too many attempts. Wait a few minutes, then try again.");
@@ -581,9 +623,16 @@ bool app_auth_on_server_error(AppState *state, ErrCode code) {
     if (state->conn_status == CONN_STATUS_ONLINE) {
         return false;
     }
+    if (app_sso_on_probe_refused(state, code)) {
+        return true;
+    }
     const char *message = app_auth_refusal_text(state, code);
     if (message == NULL) {
         return false;
+    }
+    if (code == ERR_FORBIDDEN && state->workspace.has_sso && state->modal == MODAL_SIGN_IN) {
+        app_auth_wipe_secrets(state);
+        state->auth_mode = AUTH_MODE_SSO;
     }
     bool was_token = state->account.last_method == NET_AUTH_TOKEN;
     if (was_token || state->modal != MODAL_SIGN_IN) {

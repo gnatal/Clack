@@ -91,8 +91,6 @@ The JSON Lines output (`id, at_ms, actor_id, action, target, target_id, detail, 
 
 ## 8. Single sign-on (OpenID Connect)
 
-> **Status:** the hub-side verification is complete and tested, but the desktop client does not yet run the browser sign-in (see Deferred). Configure SSO now if you also use SCIM, and leave passwords on.
-
 ```toml
 [sso]
 enabled = true
@@ -111,6 +109,25 @@ Register Clack with the provider as a **native / public client** using **PKCE**,
 The hub never fetches keys over the network, which closes SSRF and DNS-rebinding risks. Save the provider's JWKS document to `jwks_file`, and refresh it when the provider rotates keys (a cron job with `curl` is enough).
 
 Accepted algorithms are RS256 (RSA ≥ 2048 bits), ES256 (P-256) and EdDSA (Ed25519). `none` and HMAC tokens are always refused. Accounts are bound to the provider's `(issuer, sub)` pair, so a person renamed at the provider keeps their Clack account.
+
+### Signing in from the desktop client
+
+On the welcome screen, people choose **Use single sign-on**, type the server and their user name, and press **Continue in browser**. Clack opens the provider's page in the system browser and finishes on its own when the person has signed in there. After that, a normal session token keeps them signed in.
+
+- **User name.** With `auto_provision`, the first sign-in creates the account under the name the person typed. Later sign-ins, and accounts made through SCIM, must use the name the account already has. Otherwise the hub refuses, and Clack says that the account has another user name.
+- **SSO only.** With `disable_passwords = true`, a password sign-in is refused and Clack switches to the single sign-on form. Try one SSO sign-in before you turn this on.
+- **Hub version.** The client learns the provider's addresses from the hub when it asks to sign in. A hub from before this feature does not send them, so Clack says that the server does not offer single sign-on.
+- **What the provider must accept.** A public client without a secret, the scopes `openid email profile`, `S256` code challenges and an `http://127.0.0.1` redirect on any port. The ID token must be at most 4096 bytes, so avoid adding long group lists to it.
+
+What the client does, step by step:
+
+1. It connects to the hub and checks the hub's pinned identity key. It then sends a sign-in request without a real token. The hub refuses it, but first sends the provider's addresses and client id.
+2. It listens on a random port of `127.0.0.1` and opens the authorize URL with a fresh `state`, `nonce` and PKCE challenge.
+3. It accepts only a callback with the right `state`, for at most 5 minutes. Other requests get a 404 and do not end the sign-in.
+4. It exchanges the code for an ID token directly at `token_url`, over `https` with the system's trusted certificates (`http` only for loopback addresses). Private network addresses are allowed, because many identity providers are internal.
+5. It sends the ID token and the nonce to the hub, which does all the checks above.
+
+The client does not check the ID token's signature: the hub is what decides. Codes, tokens and the PKCE verifier are never written to disk or logged.
 
 SAML 2.0 providers are supported through an OIDC bridge in front of them, such as Keycloak, Dex or Authentik. A native SAML parser is deliberately not part of the hub (see Deferred).
 
@@ -161,7 +178,6 @@ Either flag is part of the hub's signed workspace policy. The hub signs the flag
 
 ## Deferred
 
-- **Desktop SSO sign-in flow.** The hub verifies OIDC ID tokens and the protocol carries them, but the client does not yet open the browser, run the loopback PKCE exchange and send the token. The Admin Console shows the SSO configuration, but people sign in with passwords for now. Keep `disable_passwords = false` until this ships, and pair SCIM provisioning with admin-issued reset codes for first sign-in.
 - **Native SAML 2.0.** Use an OIDC bridge (Keycloak, Dex, Authentik).
 - **SCIM Groups** (mapping IdP groups to Clack user groups) and **SMTP invite emails / sign-up domain allowlists.** Invites are links, and sign-up mode is set in the config file.
 - **Org-held key escrow (EKM).** The flag is announced and badged, but clients do not yet escrow keys to an organization KMS.

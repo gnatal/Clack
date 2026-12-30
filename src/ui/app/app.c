@@ -690,6 +690,7 @@ void app_drain_events(AppState *state) {
         handled++;
     }
     state->has_backlog = (handled == APP_MAX_EVENTS_PER_DRAIN);
+    app_sso_drain(state);
     app_drain_pages(state);
     app_media_drain(state);
     app_call_drain(state);

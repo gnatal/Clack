@@ -81,6 +81,10 @@ The hub verifies the token with `crypto/oidc_jwt.c` against the JWKS file the op
 
 The account is identified by `(issuer, sub)`. With `auto_provision` on, the hub creates the account on first sign-in. Deactivated accounts get `PROTO_ERR_ACCOUNT_DISABLED (22)`.
 
+The `name` in AUTH must be the account's own name. When the subject's account has another one, the hub answers `PROTO_ERR_NO_SUCH_USER`, because the client files its history and session under that name.
+
+**Finding the provider.** A client that has never signed in does not know the hub's SSO settings. The hub therefore sends `WORKSPACE_INFO` before the `ERROR` whenever it refuses an SSO sign-in, or refuses a password because passwords are off. The client asks by sending AUTH with method SSO and the text `discover` as both nonce and token, which can never verify. This needs no new packet: clients already accept `WORKSPACE_INFO` before WELCOME.
+
 ## 5. Admin Console (`PACKET_ADMIN = 0x3B`, client → hub)
 
 ```

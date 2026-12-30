@@ -243,6 +243,9 @@ static ErrCode hub_sso_account(Hub *hub, const Packet *p, const OidcClaims *clai
     if (hub->users[index].is_banned) {
         return ERR_ACCOUNT_DISABLED;
     }
+    if (hub_find_user_by_name(hub, p->data.auth.name) != index) {
+        return ERR_NOT_FOUND;
+    }
     *out_index = index;
     return ERR_OK;
 }

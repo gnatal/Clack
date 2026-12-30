@@ -77,6 +77,12 @@ Sign-in, profile, account security and end-to-end encryption state.
 - `app_auth_forget_token(state);` — A refused token is useless now: forget it so the next start asks.
 - `void app_auth_store_token(AppState *state, const uint8_t token[PROTO_TOKEN_BYTES]) {` — Part 15: used by the account security flows (app_security.c)
 - `state->modal_focus = 2;` — AUTH_FIELDS_TOTP: the code.
+- `state->workspace = (AppWorkspaceInfo){0};` — A single sign-on probe must not use the addresses of a server visited earlier.
+
+## `app_sso.c`
+- **File overview:** Browser sign-in. The SSO form connects with a probe (`net_credentials_set_sso_probe`) -> the refusal brings the provider's addresses -> `sso_flow` runs while the browser is open -> its ID token goes through `app_auth_connect` like any other credential.
+- `bool app_sso_on_probe_refused(AppState *state, ErrCode code) {` — Only `ERR_AUTH_FAILED` is the expected answer; any other refusal is shown as usual.
+- `void app_sso_drain(AppState *state) {` — Called from `app_drain_events` after the network events; the flow's thread wakes the UI.
 
 ## `app_auth_state.h`
 - **File overview:** Authentication, account session, profile avatar editing, and account security (2FA, key backup, device linking) state owned by AppState on the main thread.

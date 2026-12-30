@@ -261,6 +261,20 @@ ErrCode net_command_make_bookmark_sync(uint64_t version, ByteSlice blob, NetComm
     return ERR_OK;
 }
 
+static const char SSO_PROBE[] = "discover";
+
+void net_credentials_set_sso_probe(NetCredentials *credentials) {
+    credentials->method = NET_AUTH_SSO;
+    memcpy(credentials->sso_nonce, SSO_PROBE, sizeof(SSO_PROBE));
+    credentials->id_token_len = sizeof(SSO_PROBE) - 1u;
+    memcpy(credentials->id_token, SSO_PROBE, credentials->id_token_len);
+}
+
+bool net_credentials_are_sso_probe(const NetCredentials *credentials) {
+    return credentials->method == NET_AUTH_SSO && credentials->id_token_len == sizeof(SSO_PROBE) - 1u &&
+           memcmp(credentials->id_token, SSO_PROBE, sizeof(SSO_PROBE) - 1u) == 0;
+}
+
 void net_credentials_wipe(NetCredentials *credentials) {
     if (credentials != NULL) {
         crypto_wipe(credentials, sizeof(*credentials));

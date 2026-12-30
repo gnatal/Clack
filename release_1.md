@@ -108,7 +108,7 @@ Follow [`documentation/release_checklist.md`](documentation/release_checklist.md
 
 ## 7. Enterprise self-hosting
 
-- [ ] **Browser SSO sign-in (PKCE).** The server side is done.
+- [x] **Browser SSO sign-in (PKCE).** Tested end to end against a real hub and a simulated identity provider, not yet with a commercial one; see [`documentation/enterprise_self_hosting.md`](documentation/enterprise_self_hosting.md#signing-in-from-the-desktop-client).
 - [ ] Native SAML 2.0. An OIDC bridge works today.
 - [ ] SCIM Groups.
 - [ ] Email invites (SMTP) and allowed email domains for sign-up.

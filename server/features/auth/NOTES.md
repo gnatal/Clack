@@ -121,6 +121,7 @@ Sign-in, password and TOTP security, invites and guest visibility.
 - `static ErrCode hub_start_reset(Hub *hub, HubConn *conn, const Packet *p) {` — The code is spent before the new password is hashed: it works once. Wrong codes count as failed sign-ins, so the usual lockout applies.
 - `return ERR_AUTH_FAILED;` — A deleted account can never be brought back.
 - `hub_refuse(hub, conn, ERR_FORBIDDEN);` — Part 21: SSO-only workspace.
+- `if (p->data.auth.method == PROTO_AUTH_SSO) {` — A client learns the identity provider's addresses from this refusal (documentation/protocol_v19.md, section 4).
 - `return ERR_OK;` — Refusals close the connection themselves.
 - `static ErrCode hub_insert_account_row(Hub *hub, const HubJob *job, StrSlice name, const uint8...` — Worker results
 - `static ErrCode hub_insert_account_row(Hub *hub, const HubJob *job, StrSlice name, const uint8...` — The user row and the invite use commit together: a full invite or a failed insert leaves neither behind.

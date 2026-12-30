@@ -11,6 +11,7 @@
 #include <openssl/x509v3.h>
 #endif
 
+#include "crypto/crypto.h"
 #include "net/tls.h"
 #include "platform/plat_net.h"
 
@@ -409,8 +410,9 @@ static ErrCode http_take_redirect(const UnfurlParsedUrl *url, StrSlice headers, 
     return ERR_OK;
 }
 
-static ErrCode http_check_length(StrSlice headers, uint64_t max_body) {
+static ErrCode http_check_length(StrSlice headers, uint64_t max_body, uint64_t *out_declared) {
     char value[32];
+    *out_declared = UINT64_MAX;
     if (!http_find_header(headers, "Content-Length", value, sizeof(value))) {
         return ERR_OK;
     }
@@ -420,11 +422,12 @@ static ErrCode http_check_length(StrSlice headers, uint64_t max_body) {
     if (errno != 0 || end == value || value[0] == '-') {
         return ERR_MALFORMED_PACKET;
     }
+    *out_declared = declared;
     return (declared > max_body) ? ERR_TOO_LARGE : ERR_OK;
 }
 
 static ErrCode http_stream_body(HttpConn *conn, HttpResponse *resp, const HttpGetOptions *opts, HttpSinkFn sink,
-                                void *sink_ctx, uint64_t deadline_ms) {
+                                void *sink_ctx, uint64_t declared, uint64_t deadline_ms) {
     uint64_t total = resp->head_len - resp->header_end;
     if (total > opts->max_body_bytes) {
         return ERR_TOO_LARGE;
@@ -433,7 +436,7 @@ static ErrCode http_stream_body(HttpConn *conn, HttpResponse *resp, const HttpGe
     if (total > 0) {
         err = sink(sink_ctx, (const uint8_t *)&resp->head[resp->header_end], (size_t)total);
     }
-    while (err == ERR_OK) {
+    while (err == ERR_OK && total < declared) {
         char chunk[16384];
         long n = http_conn_read(conn, chunk, sizeof(chunk), deadline_ms);
         if (n == 0) {
@@ -470,9 +473,10 @@ static ErrCode http_get_once(const UnfurlParsedUrl *url, const HttpGetOptions *o
         } else if (status < 200 || status >= 300) {
             err = ERR_IO;
         } else {
-            err = http_check_length(headers, opts->max_body_bytes);
+            uint64_t declared = 0;
+            err = http_check_length(headers, opts->max_body_bytes, &declared);
             if (err == ERR_OK) {
-                err = http_stream_body(conn, resp, opts, sink, sink_ctx, deadline_ms);
+                err = http_stream_body(conn, resp, opts, sink, sink_ctx, declared, deadline_ms);
             }
         }
     }
@@ -514,6 +518,81 @@ ErrCode http_get(StrSlice url, const HttpGetOptions *opts, HttpSinkFn sink, void
         }
         snprintf(current, sizeof(current), "%s", resp.redirect);
     }
+    free(resp.head);
+    resp.head = NULL;
+    return err;
+}
+
+static ErrCode http_send_form(HttpConn *conn, const UnfurlParsedUrl *url, StrSlice form, const HttpGetOptions *opts,
+                              uint64_t deadline_ms) {
+    bool is_ipv6 = strchr(url->host, ':') != NULL;
+    char port[8] = {0};
+    if (url->port != (url->is_https ? 443u : 80u)) {
+        snprintf(port, sizeof(port), ":%u", (unsigned)url->port);
+    }
+    char head[2048];
+    int head_len = snprintf(head, sizeof(head),
+                            "POST %s HTTP/1.0\r\n"
+                            "Host: %s%s%s%s\r\n"
+                            "User-Agent: Clack/1.0\r\n"
+                            "Accept: %s\r\n"
+                            "Accept-Encoding: identity\r\n"
+                            "Content-Type: application/x-www-form-urlencoded\r\n"
+                            "Content-Length: %zu\r\n"
+                            "Connection: close\r\n\r\n",
+                            url->path, is_ipv6 ? "[" : "", url->host, is_ipv6 ? "]" : "", port,
+                            (opts->accept != NULL) ? opts->accept : "*/*", form.len);
+    if (head_len <= 0 || (size_t)head_len >= sizeof(head)) {
+        return ERR_INVALID_ARG;
+    }
+    ErrCode err = http_conn_write_all(conn, head, (size_t)head_len, deadline_ms);
+    return (err == ERR_OK) ? http_conn_write_all(conn, form.ptr, form.len, deadline_ms) : err;
+}
+
+static ErrCode http_read_reply(HttpConn *conn, HttpResponse *resp, const HttpGetOptions *opts, HttpSinkFn sink,
+                               void *sink_ctx, uint64_t deadline_ms) {
+    ErrCode err = http_read_head(conn, resp, deadline_ms);
+    if (err != ERR_OK) {
+        return err;
+    }
+    StrSlice headers = str_make(resp->head, resp->header_end);
+    int status = http_parse_status(headers);
+    char encoding[32];
+    if (status < 200 || status >= 300) {
+        return ERR_IO;
+    }
+    if (http_find_header(headers, "Transfer-Encoding", encoding, sizeof(encoding))) {
+        return ERR_UNSUPPORTED_FORMAT;
+    }
+    uint64_t declared = 0;
+    err = http_check_length(headers, opts->max_body_bytes, &declared);
+    return (err == ERR_OK) ? http_stream_body(conn, resp, opts, sink, sink_ctx, declared, deadline_ms) : err;
+}
+
+ErrCode http_post_form(StrSlice url, StrSlice form, const HttpGetOptions *opts, HttpSinkFn sink, void *sink_ctx) {
+    if (opts == NULL || sink == NULL || opts->max_body_bytes == 0 || form.ptr == NULL || form.len == 0) {
+        return ERR_INVALID_ARG;
+    }
+    UnfurlParsedUrl parsed = {0};
+    if (!unfurl_parse_url(url, &parsed) || (opts->require_https && !parsed.is_https)) {
+        return ERR_FORBIDDEN;
+    }
+    HttpResponse resp = {0};
+    resp.head = calloc(1, HTTP_MAX_HEADER_BYTES + 1u);
+    if (resp.head == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    uint64_t deadline_ms = http_now_ms() + opts->timeout_ms;
+    HttpConn *conn = NULL;
+    ErrCode err = http_conn_open(&parsed, opts->allow_private, deadline_ms, &conn);
+    if (err == ERR_OK) {
+        err = http_send_form(conn, &parsed, form, opts, deadline_ms);
+    }
+    if (err == ERR_OK) {
+        err = http_read_reply(conn, &resp, opts, sink, sink_ctx, deadline_ms);
+    }
+    http_conn_close(&conn);
+    crypto_wipe(resp.head, HTTP_MAX_HEADER_BYTES + 1u);
     free(resp.head);
     resp.head = NULL;
     return err;

@@ -88,6 +88,7 @@ static const char *welcome_title(AuthMode mode) {
     case AUTH_MODE_SIGN_IN:  return TR("Sign in");
     case AUTH_MODE_REGISTER: return TR("Create your account");
     case AUTH_MODE_RESET:    return TR("Reset your password");
+    case AUTH_MODE_SSO:      return TR("Single sign-on");
     case AUTH_MODE_TOTP:     return TR("Two-factor authentication");
     }
     return "";
@@ -100,6 +101,8 @@ static const char *welcome_subtitle(AuthMode mode) {
     case AUTH_MODE_RESET:
         return TR("Ask the server's operator for a reset code (they run clack_server --reset-code with your "
                "name). It works once, for an hour, and signs you out on every other device.");
+    case AUTH_MODE_SSO:
+        return TR("Your web browser opens so you can sign in with your organization's account.");
     case AUTH_MODE_TOTP:
         return TR("Enter the 6-digit code from your authenticator app. Lost it? Type one of your recovery codes.");
     }
@@ -111,6 +114,7 @@ static const char *welcome_submit_label(AuthMode mode) {
     case AUTH_MODE_SIGN_IN:  return TR("Sign in");
     case AUTH_MODE_REGISTER: return TR("Create account");
     case AUTH_MODE_RESET:    return TR("Set new password");
+    case AUTH_MODE_SSO:      return TR("Continue in browser");
     case AUTH_MODE_TOTP:     return TR("Verify");
     }
     return "";
@@ -120,13 +124,17 @@ static StrSlice welcome_status(const AppState *state, Arena *frame) {
     if (!app_auth_is_busy(state) || state->auth_mode == AUTH_MODE_TOTP) {
         return (StrSlice){0};
     }
+    if (state->account.sso_flow != NULL) {
+        return str_from_cstr(TR("Finish the sign-in in your web browser..."));
+    }
     if (state->conn_status == CONN_STATUS_CONNECTING) {
         char server[ACCOUNT_ENDPOINT_MAX_BYTES];
         app_server_label(&state->config, server, sizeof(server));
         return ui_frame_format(frame, TR("Connecting to %s..."), server);
     }
     switch (state->auth_mode) {
-    case AUTH_MODE_SIGN_IN:  return str_from_cstr(TR("Signing in..."));
+    case AUTH_MODE_SIGN_IN:
+    case AUTH_MODE_SSO:      return str_from_cstr(TR("Signing in..."));
     case AUTH_MODE_REGISTER: return str_from_cstr(TR("Creating your account..."));
     case AUTH_MODE_RESET:    return str_from_cstr(TR("Setting your new password..."));
     case AUTH_MODE_TOTP:     return (StrSlice){0};
@@ -201,12 +209,16 @@ static void welcome_links(const AppState *state) {
     switch (state->auth_mode) {
     case AUTH_MODE_SIGN_IN:
         welcome_link_line(TR("New to this server?"), AUTH_MODE_REGISTER, TR("Create an account"));
+        welcome_link_line(TR("Have an organization account?"), AUTH_MODE_SSO, TR("Use single sign-on"));
         break;
     case AUTH_MODE_REGISTER:
         welcome_link_line(TR("Already have an account?"), AUTH_MODE_SIGN_IN, TR("Sign in"));
         break;
     case AUTH_MODE_RESET:
         welcome_link_line(TR("Remembered it?"), AUTH_MODE_SIGN_IN, TR("Back to sign in"));
+        break;
+    case AUTH_MODE_SSO:
+        welcome_link_line(TR("Have a password?"), AUTH_MODE_SIGN_IN, TR("Back to sign in"));
         break;
     case AUTH_MODE_TOTP:
         welcome_link_line(TR("Wrong account?"), AUTH_MODE_SIGN_IN, TR("Cancel"));

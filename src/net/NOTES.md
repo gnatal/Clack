@@ -76,6 +76,8 @@ Extracted code comments for `src/net/`, anchored by file and nearby symbol.
 - `static ErrCode http_read_head(HttpConn *conn, HttpResponse *resp, uint64_t deadline_ms) {` — Reads until the blank line. Bytes past it stay in resp->head.
 - `if (written < 0 || (size_t)written >= sizeof(resp->redirect)) {` — Never follow a cut-short URL: it would point somewhere else.
 - `static ErrCode http_get_once(const UnfurlParsedUrl *url, const HttpGetOptions *opts, HttpSink...` — One request. On a redirect, resp->redirect is set and nothing reaches sink.
+- `static ErrCode http_stream_body(HttpConn *conn, HttpResponse *resp, const HttpGetOptions *opts, HttpSinkFn sink,` — Stops at the declared length: some servers close TLS without a goodbye, which would otherwise look like an error.
+- `ErrCode http_post_form(StrSlice url, StrSlice form, const HttpGetOptions *opts, HttpSinkFn sink, void *sink_ctx) {` — Never follows a redirect: the form carries a sign-in code. The buffer is wiped because the reply may hold tokens.
 
 ## `http_client.h`
 - **File overview:** Small bounded HTTP(S) client shared by link unfurling (Part 12) and the auto-updater (Part 22). Blocking with a hard deadline: call it from a worker thread, never the UI thread.
@@ -1338,3 +1340,25 @@ Extracted code comments for `src/net/`, anchored by file and nearby symbol.
 ## `transport_v20.c`
 - **File overview:** NetCommand/NetEvent mapping for the v20 packets.
 - `static ErrCode v20_dup(StrSlice text, char **out, size_t *out_len) {` — Long texts are heap copies owned by the command or event; `net_command_release` and `net_event_release` free them.
+
+## `transport.c` (single sign-on)
+- `void net_credentials_set_sso_probe(NetCredentials *credentials) {` — An SSO sign-in that cannot succeed. The hub's refusal carries the identity provider's addresses (documentation/protocol_v19.md, section 4).
+
+## `sso_flow.c`
+- **File overview:** Browser sign-in: OpenID Connect authorization code flow with PKCE (RFC 7636) and a loopback redirect (RFC 8252), on its own thread. The user-facing steps are in documentation/enterprise_self_hosting.md.
+- `struct SsoFlow {` — Shared by the caller and a detached thread, freed by whichever lets go last. Joining instead would freeze the UI for up to `SSO_TOKEN_TIMEOUT_MS` when someone cancels during the token request.
+- `static void sso_flow_finish(SsoFlow *flow, ErrCode status) {` — The wake callback runs under the lock, so it can never run after `sso_flow_stop` returned and its context may be gone.
+- `static bool sso_url_is_allowed(const char *url) {` — The URLs come from the hub: only https, or http to a loopback host, ever reaches the browser or the token request.
+- `.allow_private = true,` — Identity providers are often on a private network. A hub gains nothing from this: its authorize page could already make the browser post there.
+- `static ErrCode sso_read_id_token(SsoReply *reply, SsoFlowResult *out) {` — The signature is not checked here: the token comes straight from the provider, and the hub verifies it.
+
+## `sso_flow.h`
+- `uint32_t browser_timeout_ms;` — 0 = `SSO_BROWSER_TIMEOUT_MS`.
+- `ErrCode sso_flow_start(const SsoFlowConfig *config, SsoFlowWakeFn wake_fn, void *wake_ctx, SsoFlow **out_flow);` — Opens the listener and builds the URL without blocking. The caller opens `sso_flow_browser_url`.
+- `bool sso_flow_poll(SsoFlow *flow, SsoFlowResult *out_result);` — True once finished. `ERR_FORBIDDEN`: refused in the browser. `ERR_TIMEOUT`: nobody came back, or the provider did not answer.
+
+## `sso_callback.c`
+- **File overview:** The loopback listener and the callback request. Any local program can connect to it, so nothing counts until `state` matches.
+- `#define SSO_REQUEST_MS        1000u` — Browsers open spare connections and send nothing on them; the real one waits in the backlog meanwhile.
+- `SsoCallbackKind sso_callback_parse(StrSlice request, const char *state, char out_code[SSO_MAX_CODE_BYTES + 1]) {` — A wrong or repeated `state` is `OTHER`, not `REFUSED`: a stranger must not be able to end the sign-in.
+- `ErrCode sso_listener_open(int *out_fd, uint16_t *out_port) {` — No address reuse, so another program cannot share the port.

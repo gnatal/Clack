@@ -206,6 +206,17 @@ void crypto_wipe(void *ptr, size_t len) {
     }
 }
 
+ErrCode crypto_base64url_encode(ByteSlice data, char *out, size_t cap) {
+    if (data.ptr == NULL || out == NULL || data.len > SIZE_MAX / 2u) {
+        return ERR_INVALID_ARG;
+    }
+    if (cap < sodium_base64_encoded_len(data.len, sodium_base64_VARIANT_URLSAFE_NO_PADDING)) {
+        return ERR_BUFFER_TOO_SMALL;
+    }
+    sodium_bin2base64(out, cap, data.ptr, data.len, sodium_base64_VARIANT_URLSAFE_NO_PADDING);
+    return ERR_OK;
+}
+
 void crypto_sha256(ByteSlice data, uint8_t out[CRYPTO_SHA256_BYTES]) {
     static const uint8_t EMPTY[1] = {0};
     const uint8_t *ptr = (data.ptr != NULL) ? data.ptr : EMPTY;

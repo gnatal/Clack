@@ -577,3 +577,6 @@ Extracted code comments for `tests/integration/`, anchored by file and nearby sy
 - **File overview:** What `clack_server` needs from Windows: private data folders and `--reload`. `tools/ci/smoke.sh` runs the same reload through the real program.
 - `static void test_acl_rules(void) {` — The access-list rules in memory, so they also run under Wine.
 - `static bool is_wine(void) {` — Wine derives permissions from the Unix mode. On real Windows the on-disk test is never skipped.
+
+## `test_sso_sign_in.c`
+- **File overview:** Browser sign-in through the app layer, a real hub and `tests/fake_idp.h`. The `on_open_url` hook plays the browser. Also covers an SSO-only hub, a wrong user name, a refused email domain, Cancel, and a hub without SSO.

@@ -15,6 +15,7 @@
 #include "crypto/e2ee.h"
 #include "media/worker.h"
 #include "net/protocol.h"
+#include "net/sso_flow.h"
 #include "net/transport.h"
 
 typedef struct AppState AppState;
@@ -65,6 +66,7 @@ typedef enum {
   AUTH_MODE_SIGN_IN,
   AUTH_MODE_REGISTER,
   AUTH_MODE_RESET,
+  AUTH_MODE_SSO,
   AUTH_MODE_TOTP,
 } AuthMode;
 
@@ -121,6 +123,8 @@ typedef struct {
   bool has_memory_token;
   uint8_t memory_token[PROTO_TOKEN_BYTES];
   NetAuthMethod last_method;
+  bool is_sso_probe;
+  SsoFlow *sso_flow;
 } AppAccount;
 
 typedef enum {

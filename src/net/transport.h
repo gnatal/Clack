@@ -1011,6 +1011,8 @@ typedef struct Transport Transport;
 ErrCode transport_start(const NetCredentials *credentials, NetWakeFn wake_fn, void *wake_userdata,
                         Transport **out_transport);
 void net_credentials_wipe(NetCredentials *credentials);
+void net_credentials_set_sso_probe(NetCredentials *credentials);
+bool net_credentials_are_sso_probe(const NetCredentials *credentials);
 void transport_stop(Transport **transport);
 
 ErrCode transport_send(Transport *transport, NetCommand *cmd);

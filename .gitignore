@@ -20,3 +20,6 @@ dist/
 
 # Marketing plans and campaign drafts
 marketing/
+
+# Offline update signing key (documentation/release_checklist.md): never commit it
+release-key*.hex

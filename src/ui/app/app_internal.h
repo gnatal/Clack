@@ -4,6 +4,11 @@
 #include "db/store.h"
 #include "ui/app/app.h"
 
+ErrCode app_auth_connect(AppState *state, NetCredentials *creds);
+void app_auth_back_to_form(AppState *state, const char *message);
+bool app_sso_on_probe_refused(AppState *state, ErrCode code);
+void app_sso_drain(AppState *state);
+
 void app_emoji_apply_reactions(AppState *state, const StorePage *page);
 void app_on_message(AppState *state, const NetEvent *evt);
 void app_request_resync(AppState *state, DirChannel *channel, uint64_t author_id);

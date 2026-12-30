@@ -48,6 +48,7 @@ void crypto_token_hash(const uint8_t token[CRYPTO_TOKEN_BYTES],
                        uint8_t out_hash[CRYPTO_TOKEN_HASH_BYTES]);
 bool crypto_bytes_equal(const uint8_t *a, const uint8_t *b, size_t len);
 void crypto_wipe(void *ptr, size_t len);
+ErrCode crypto_base64url_encode(ByteSlice data, char *out, size_t cap);
 
 #define CRYPTO_SHA256_BYTES 32u
 
